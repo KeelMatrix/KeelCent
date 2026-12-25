@@ -1,0 +1,10 @@
+* text=auto
+*.md text eol=lf
+*.kts text eol=lf
+*.properties text eol=lf
+*.rules text eol=lf
+*.json text eol=lf
+*.jar binary
+gradlew text eol=lf
+*.bat text eol=crlf
+LICENSE text eol=lf

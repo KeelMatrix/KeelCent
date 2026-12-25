@@ -1,0 +1,56 @@
+# Android and Gradle
+.gradle/
+.kotlin/
+build/
+local.properties
+.cxx/
+.externalNativeBuild/
+captures/
+*.apk
+*.aab
+*.apks
+*.hprof
+
+# Firebase project selection, client settings and local state
+.firebaserc
+.firebase/
+firebase-debug*.log
+*-debug.log
+google-services*.json
+GoogleService-Info*.plist
+firebase.local*.json
+firebase.auth*.json
+firebase-export*/
+
+# Credentials, machine settings and signing material
+.env
+.env.*
+.secrets/
+secrets/
+secrets.properties
+keystore.properties
+signing.properties
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+*.der
+*.crt
+*.cer
+*.mobileprovision
+*firebase-adminsdk*.json
+*service-account*.json
+*serviceAccount*.json
+client_secret*.json
+credentials*.json
+application_default_credentials.json
+
+# Editor and OS files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini

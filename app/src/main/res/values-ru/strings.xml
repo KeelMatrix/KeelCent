@@ -43,8 +43,6 @@
     <string name="profiles">Профили</string>
     <string name="categories">Категории</string>
     <string name="budgets">Месячные бюджеты</string>
-    <string name="currency">Валюта отображения</string>
-    <string name="currency_hint">Примерный курс · 1 USD = 500 KZT. Валюта меняется только в этом профиле.</string>
     <string name="preferences">Предпочтения</string>
     <string name="appearance">Оформление</string>
     <string name="language">Язык</string>
@@ -53,18 +51,13 @@
     <string name="dark_mode">Тёмное</string>
     <string name="lang_en">Английский</string>
     <string name="lang_ru">Русский</string>
-    <string name="sample_data">Демоданные</string>
-    <string name="sample_explanation">Данные о финансах сбрасываются при перезапуске процесса. Настройки сохраняются на устройстве.</string>
     <string name="future">В планах</string>
     <string name="planned">Вход, приглашения участников и облачная синхронизация</string>
     <string name="edit_profile">Переименовать профиль</string>
     <string name="new_profile">Создать профиль</string>
     <string name="new_account">Добавить счёт</string>
-    <string name="rename_account">Переименовать счёт</string>
     <string name="title_name">Название</string>
     <string name="opening">Начальный баланс</string>
-    <string name="favorite_hint">Отметьте категории звёздочкой для быстрого доступа при вводе операции.</string>
-    <string name="favorite">В избранном</string>
     <string name="select_profile">Сменить профиль</string>
     <string name="no_budget">Задать месячный бюджет</string>
     <string name="currency_usd">Доллар США</string>

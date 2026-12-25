@@ -37,13 +37,13 @@ fun Home(
     onFilter: (HistoryFilter) -> Unit
 ) {
     val month = YearMonth.from(today)
-    val entries = remember(profile, month) { profile.entries.filter { YearMonth.from(it.date) == month } }
-    val expenses = entries.total(Kind.EXPENSE)
-    val limit = profile.budgets.values.sum()
-    val top = remember(entries, profile.budgets) {
-        entries.filter { (profile.budgets[it.category] ?: 0) > 0 }
-            .groupBy { it.category }.mapValues { it.value.sumOf(Entry::amount) }
-            .toList().sortedByDescending { it.second }.take(3)
+    val summary = remember(profile, month) { profile.monthSummary(month) }
+    val expenses = summary.spent
+    val limit = profile.budgets.values.checkedSum()
+    val top = remember(summary, profile.budgets) {
+        profile.budgets.filterValues { it > 0L }
+            .map { (category, _) -> category to (summary.categories[category] ?: 0L) }
+            .sortedByDescending { it.second }.take(3)
     }
     LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
         item {
@@ -53,7 +53,7 @@ fun Home(
                 }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(38.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                         contentAlignment = Alignment.Center) {
-                        Icon(if (profile.members.size > 1) Icons.Rounded.Groups else Icons.Rounded.Person, null,
+                        Icon(if (profile.activeMembers.size > 1) Icons.Rounded.Groups else Icons.Rounded.Person, null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     Spacer(Modifier.width(10.dp))
@@ -62,16 +62,16 @@ fun Home(
                     Icon(Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Row(Modifier.heightIn(min = 48.dp).clip(CircleShape)
-                    .clickable(onClickLabel = stringResource(R.string.members)) { onPanel(Panel.PROFILES) },
+                    .clickable(onClickLabel = stringResource(R.string.members)) { onPanel(Panel.PAYERS) },
                     horizontalArrangement = Arrangement.spacedBy((-7).dp), verticalAlignment = Alignment.CenterVertically) {
-                    profile.members.forEach { person ->
+                    profile.activeMembers.take(3).forEach { person ->
                         Box(Modifier.background(MaterialTheme.colorScheme.background, CircleShape).padding(2.dp)) {
                             MemberAvatar(person, 31.dp)
                         }
                     }
                 }
             }
-            Balance(profile, month, entries, masked, onMask, { onPanel(Panel.ACCOUNTS) }) {
+            Balance(profile, month, summary, masked, onMask, { onPanel(Panel.ACCOUNTS) }) {
                 onFilter(HistoryFilter(month, it))
             }
             Spacer(Modifier.height(14.dp))
@@ -130,8 +130,10 @@ fun Home(
                 }
             }
             if (profile.entries.isEmpty()) {
-                Text(stringResource(R.string.empty), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp))
+                Text(stringResource(R.string.empty), color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = 8.dp))
+                Text(stringResource(R.string.display_start), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
             }
         }
         items(profile.entries.take(5), key = { it.id }) { entry ->
@@ -140,7 +142,7 @@ fun Home(
         item {
             Spacer(Modifier.height(20.dp))
             Text(stringResource(R.string.members), style = MaterialTheme.typography.titleMedium)
-            profile.members.forEach { member ->
+            profile.activeMembers.forEach { member ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                     .clickable { onFilter(HistoryFilter(memberId = member.id)) }.heightIn(min = 56.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -164,7 +166,7 @@ private fun Progress(spent: Long, limit: Long, color: Color, height: Int) {
 
 @Composable
 private fun Balance(
-    profile: Profile, month: YearMonth, entries: List<Entry>, masked: Boolean, onMask: () -> Unit,
+    profile: Profile, month: YearMonth, summary: MonthSummary, masked: Boolean, onMask: () -> Unit,
     accounts: () -> Unit, filter: (Kind) -> Unit
 ) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF504CCE))) {
@@ -207,7 +209,7 @@ private fun Balance(
                                 color = Color.White, fontSize = 13.sp, lineHeight = 18.sp)
                         }
                         Spacer(Modifier.height(3.dp))
-                        Fitted(if (masked) "••••" else money(entries.total(kind), profile.unit),
+                        Fitted(if (masked) "••••" else money(if (income) summary.income else summary.spent, profile.unit),
                             MaterialTheme.typography.titleMedium.copy(color = Color.White, textAlign = TextAlign.Start),
                             Modifier.fillMaxWidth())
                     }

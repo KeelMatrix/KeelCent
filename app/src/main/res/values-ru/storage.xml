@@ -1,0 +1,7 @@
+<resources>
+    <string name="open_error">Не удалось открыть базу данных. Данные не удалены.</string>
+    <string name="retry_load">Повторить</string>
+    <string name="write_error">Не удалось сохранить изменения</string>
+    <string name="check_details">Проверьте данные и повторите попытку.</string>
+    <string name="changed_entry">Операция изменена</string>
+</resources>

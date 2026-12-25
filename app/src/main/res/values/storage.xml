@@ -1,0 +1,7 @@
+<resources>
+    <string name="open_error">Cannot open the database. Your data has been left in place.</string>
+    <string name="retry_load">Try again</string>
+    <string name="write_error">Could not save changes</string>
+    <string name="check_details">Check the details and try again.</string>
+    <string name="changed_entry">Transaction updated</string>
+</resources>

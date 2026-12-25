@@ -45,23 +45,24 @@ import io.github.keelmatrix.keelcent.data.*
 import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private enum class EntryPicker { CATEGORY, SOURCE, DESTINATION, DATE, MEMBER, NOTE }
 
-// Keep the editable representation separate from formatting so "1.", "1.0" and "1.00"
-// behave predictably when the user backspaces or switches locales.
-internal fun appendAmountKey(current: String, key: Char): String = when {
-    key == '.' -> if ('.' in current) current else current.ifEmpty { "0" } + key
+// Keep a trailing separator and decimal zeroes in the draft until Save.
+internal fun appendAmountKey(current: String, key: Char, unit: MoneyUnit): String = when {
+    key == '.' -> if (unit.scale == 0 || '.' in current) current else current.ifEmpty { "0" } + key
     key !in '0'..'9' -> current
     current == "0" -> key.toString()
-    '.' in current -> if (current.substringAfter('.').length < 2) current + key else current
-    current.length < 8 -> current + key
+    '.' in current -> if (current.substringAfter('.').length < unit.scale) current + key else current
+    current.length < 12 -> current + key
     else -> current
 }
 
-internal fun entryMinorUnits(input: String): Long =
-    (input.substringBefore('.').toLongOrNull() ?: 0L) * 100 +
-        input.substringAfter('.', "").padEnd(2, '0').toLong()
+internal fun entryMinorUnits(input: String, unit: MoneyUnit): Long =
+    unit.parse(input.removeSuffix(".")) ?: 0L
 
 @Composable
 fun AddTransaction(
@@ -69,49 +70,81 @@ fun AddTransaction(
     today: LocalDate,
     favorites: List<Category>,
     onClose: () -> Unit,
+    initial: Entry? = null,
+    duplicate: Boolean = false,
     onSave: (Entry) -> Unit,
 ) {
-    var kind by rememberSaveable(profile.id) { mutableStateOf(Kind.EXPENSE) }
-    var raw by rememberSaveable(profile.id) { mutableStateOf("") }
-    var note by rememberSaveable(profile.id) { mutableStateOf("") }
-    var date by rememberSaveable(profile.id) { mutableStateOf(today) }
-    var member by rememberSaveable(profile.id) { mutableIntStateOf(profile.members.first().id) }
-    var from by rememberSaveable(profile.id) {
-        mutableIntStateOf(profile.entries.firstOrNull()?.accountId ?: profile.accounts.first().id)
+    val editing = initial?.takeUnless { duplicate }
+    val accounts = profile.activeAccounts
+    val members = profile.activeMembers
+    val categories = profile.activeCategories
+    val lastAccount = profile.entries.firstOrNull { e -> accounts.any { it.id == e.accountId } }
+    val firstAccount = lastAccount?.accountId ?: accounts.firstOrNull()?.id
+    var kind by rememberSaveable { mutableStateOf(initial?.kind ?: Kind.EXPENSE) }
+    var raw by rememberSaveable { mutableStateOf(initial?.let { profile.unit.decimal(it.amount) }.orEmpty()) }
+    var note by rememberSaveable { mutableStateOf(initial?.note?.en.orEmpty()) }
+    var date by rememberSaveable { mutableStateOf(editing?.date ?: today) }
+    var time by rememberSaveable {
+        mutableStateOf(editing?.time ?: LocalTime.now().withSecond(0).withNano(0))
     }
-    var to by rememberSaveable(profile.id) {
-        mutableIntStateOf(profile.accounts.first { it.id != from }.id)
+    val zone = rememberSaveable { editing?.zone ?: ZoneId.systemDefault().id }
+    var member by rememberSaveable { mutableStateOf(initial?.memberId ?: members.firstOrNull()?.id) }
+    var from by rememberSaveable { mutableStateOf(initial?.accountId ?: firstAccount) }
+    var to by rememberSaveable {
+        mutableStateOf(initial?.toAccountId ?: accounts.firstOrNull { it.id != from }?.id)
     }
     var picker by rememberSaveable { mutableStateOf<EntryPicker?>(null) }
     val dismiss = { picker = null }
-    val amount = entryMinorUnits(raw)
+    val amount = entryMinorUnits(raw, profile.unit)
     val transfer = kind == Kind.TRANSFER
-    val source = profile.accounts.first { it.id == from }.name.localized()
-    val destination = profile.accounts.first { it.id == to }.name.localized()
-    val person = profile.members.first { it.id == member }.name.localized()
+    val source = profile.accounts.find { it.id == from }
+    val destination = profile.accounts.find { it.id == to }
+    val person = profile.members.find { it.id == member }
     val memberTitle = stringResource(when (kind) {
         Kind.EXPENSE -> R.string.add_payer
         Kind.INCOME -> R.string.add_recipient
         Kind.TRANSFER -> R.string.add_member
     })
-    val options = Category.entries.filter { it.kind == kind }
+    val options = categories.filter { it.kind == kind }
     val starred = favorites.filter { it in options }
-    val recent = remember(profile.entries, kind) {
-        profile.entries.filter { it.kind == kind }.map { it.category }.distinct().take(4)
+    val recent = remember(profile.entries, options) {
+        profile.entries.map { it.category }.filter { it in options }.distinct().take(4)
     }
-    var category by rememberSaveable(profile.id, kind) {
-        mutableStateOf(starred.firstOrNull() ?: recent.firstOrNull() ?: options.first())
+    var chosen by rememberSaveable(kind) {
+        mutableStateOf(initial?.takeIf { it.kind == kind }?.category?.id
+            ?: (starred.firstOrNull() ?: recent.firstOrNull() ?: options.firstOrNull())?.id)
     }
+    val category = if (transfer) Category.TRANSFER else profile.categories.find { it.id == chosen }
     val swap = { val old = from; from = to; to = old }
+    // Editing a historical entry may preserve archived references, never introduce them.
+    val sourceValid = source != null && (source in accounts || source.id == editing?.accountId)
+    val targetValid = !transfer || destination != null && destination != source &&
+        (destination in accounts || destination.id == editing?.toAccountId)
+    val payerValid = person != null && (person in members || person.id == editing?.memberId)
+    val categoryValid = transfer || category != null && category.kind == kind &&
+        (category in options || category.id == editing?.category?.id)
+    val valid = sourceValid && targetValid && payerValid && categoryValid
     val submit = {
-        if (amount > 0L) {
+        if (amount > 0L && valid && category != null) {
             onSave(Entry(
-                id = 0L, kind = kind, amount = amount, category = category,
-                accountId = from, toAccountId = if (transfer) to else null,
-                memberId = member, date = date, note = LocalName(note.trim()),
+                id = editing?.id.orEmpty(), kind = kind, amount = amount, category = category,
+                accountId = source.id, toAccountId = if (transfer) destination?.id else null,
+                memberId = person.id, date = date, note = LocalName(note.trim()),
+                time = time, zone = zone, revision = editing?.revision ?: 0L,
             ))
         }
     }
+    val missing = stringResource(R.string.tx_choose)
+    val title = when {
+        duplicate -> R.string.tx_duplicate_title
+        editing != null -> R.string.tx_edit_title
+        else -> R.string.add_title
+    }
+    val availableTransfer = accounts.size >= 2 || initial?.kind == Kind.TRANSFER
+    val shortDate = DateTimeFormatter.ofPattern(
+        if (date.year == today.year) "dd MMM" else "dd.MM.yy", appLocale()
+    )
+    val clock = DateTimeFormatter.ofPattern("HH:mm", appLocale())
 
     BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
         val split = maxWidth >= 640.dp && maxWidth > maxHeight
@@ -128,7 +161,7 @@ fun AddTransaction(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.add_title), style = MaterialTheme.typography.titleLarge,
+                        Text(stringResource(title), style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold)
                         Text(profile.name.localized(), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -138,7 +171,7 @@ fun AddTransaction(
                         Icon(Icons.Rounded.Close, stringResource(R.string.add_close))
                     }
                 }
-                KindSwitch(kind) { kind = it }
+                KindSwitch(kind, availableTransfer) { kind = it }
                 EntryAmount(raw, profile.unit, compact)
                 if (transfer) {
                     Row(
@@ -146,30 +179,43 @@ fun AddTransaction(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Field(Modifier.weight(1f), Icons.Rounded.AccountBalanceWallet,
-                            stringResource(R.string.add_from), source) { picker = EntryPicker.SOURCE }
-                        IconButton(onClick = swap) {
+                            stringResource(R.string.add_from), source?.name?.localized() ?: missing) { picker = EntryPicker.SOURCE }
+                        IconButton(onClick = swap, enabled = source in accounts && destination in accounts) {
                             Icon(Icons.Rounded.SwapHoriz, stringResource(R.string.add_swap),
                                 tint = MaterialTheme.colorScheme.primary)
                         }
                         Field(Modifier.weight(1f), Icons.Rounded.AccountBalanceWallet,
-                            stringResource(R.string.add_to), destination) { picker = EntryPicker.DESTINATION }
+                            stringResource(R.string.add_to), destination?.name?.localized() ?: missing) { picker = EntryPicker.DESTINATION }
                     }
-                } else {
-                    CategoryShortcuts(starred, recent, options, category,
-                        onSelect = { category = it }, onShowAll = { picker = EntryPicker.CATEGORY })
+                } else if (category != null && categoryValid) {
+                    CategoryShortcuts(starred, recent, options.ifEmpty { listOf(category) }, category,
+                        onSelect = { chosen = it.id }, onShowAll = { picker = EntryPicker.CATEGORY })
+                } else if (options.isNotEmpty()) {
+                    Field(Modifier.fillMaxWidth(), Icons.Rounded.GridView,
+                        stringResource(R.string.add_category), missing) { picker = EntryPicker.CATEGORY }
+                }
+                if (!valid || !availableTransfer) {
+                    val hint = when {
+                        !sourceValid || !targetValid -> R.string.tx_accounts_required
+                        !payerValid -> R.string.tx_payer_required
+                        !categoryValid -> R.string.tx_category_required
+                        else -> R.string.tx_transfer_required
+                    }
+                    Text(stringResource(hint), style = MaterialTheme.typography.bodySmall,
+                        color = if (valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
                 }
                 Spacer(Modifier.height(if (compact) 6.dp else 14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!transfer) {
                         Field(Modifier.weight(1f), Icons.Rounded.AccountBalanceWallet,
-                            stringResource(R.string.add_account), source) { picker = EntryPicker.SOURCE }
+                            stringResource(R.string.add_account), source?.name?.localized() ?: missing) { picker = EntryPicker.SOURCE }
                     }
                     Field(Modifier.weight(1f), Icons.Rounded.CalendarToday,
-                        stringResource(R.string.add_date), displayDate(date)) { picker = EntryPicker.DATE }
+                        stringResource(R.string.tx_date_time), "${date.format(shortDate)} · ${time.format(clock)}") { picker = EntryPicker.DATE }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Field(Modifier.weight(1f), Icons.Rounded.Person, memberTitle, person) {
+                    Field(Modifier.weight(1f), Icons.Rounded.Person, memberTitle, person?.name?.localized() ?: missing) {
                         picker = EntryPicker.MEMBER
                     }
                     Field(Modifier.weight(1f), Icons.Rounded.Edit, stringResource(R.string.add_note),
@@ -179,7 +225,7 @@ fun AddTransaction(
             }
         }
         val keypad: @Composable (Modifier) -> Unit = { modifier ->
-            AmountPad(modifier, raw, amount, profile.unit, keyHeight,
+            AmountPad(modifier, raw, amount, profile.unit, keyHeight, valid,
                 onEdit = { raw = it }, onSave = submit)
         }
         if (split) {
@@ -199,52 +245,68 @@ fun AddTransaction(
 
     when (picker) {
         EntryPicker.CATEGORY -> ChoiceSheet(stringResource(R.string.add_categories),
-            options, category, { it.label() }, dismiss, { category = it }) { CategoryBadge(it) }
+            options, category, { it.transactionLabel(profile) }, dismiss, { chosen = it.id }) { CategoryBadge(it) }
         EntryPicker.SOURCE, EntryPicker.DESTINATION -> {
             val selectingFrom = picker == EntryPicker.SOURCE
-            val title = when {
+            val accountTitle = when {
                 !transfer -> R.string.add_account
                 selectingFrom -> R.string.add_from
                 else -> R.string.add_to
             }
-            ChoiceSheet(stringResource(title), profile.accounts,
-                profile.accounts.first { it.id == if (selectingFrom) from else to },
+            ChoiceSheet(stringResource(accountTitle), accounts,
+                if (selectingFrom) source else destination,
                 { it.name.localized() }, dismiss, { account ->
                     when {
-                        selectingFrom && account.id == to -> swap()
-                        !selectingFrom && account.id == from -> swap()
+                        selectingFrom && account.id == to -> {
+                            to = source?.takeIf { it in accounts }?.id
+                                ?: accounts.firstOrNull { it.id != account.id }?.id
+                            from = account.id
+                        }
+                        !selectingFrom && account.id == from -> {
+                            from = destination?.takeIf { it in accounts }?.id
+                                ?: accounts.firstOrNull { it.id != account.id }?.id
+                            to = account.id
+                        }
                         selectingFrom -> from = account.id
                         else -> to = account.id
                     }
                 }, detail = { money(profile.accountBalance(it.id), profile.unit) })
         }
-        EntryPicker.MEMBER -> ChoiceSheet(memberTitle, profile.members,
-            profile.members.first { it.id == member }, { it.name.localized() }, dismiss, { member = it.id }) {
+        EntryPicker.MEMBER -> ChoiceSheet(memberTitle, members,
+            person, { it.name.localized() }, dismiss, { member = it.id }) {
             MemberAvatar(it)
         }
-        EntryPicker.DATE -> EntryDatePicker(date, today, dismiss) { date = it }
+        EntryPicker.DATE -> EntryDatePicker(date, time, zone, today, dismiss) { newDate, newTime ->
+            date = newDate
+            time = newTime
+        }
         EntryPicker.NOTE -> NoteDialog(note, dismiss) { note = it }
         null -> Unit
     }
 }
 
 @Composable
-private fun KindSwitch(selected: Kind, onChange: (Kind) -> Unit) {
+private fun KindSwitch(selected: Kind, allowTransfer: Boolean, onChange: (Kind) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().selectableGroup()
         .background(colors.surfaceContainerLow, RoundedCornerShape(16.dp)).padding(3.dp)) {
         Kind.entries.forEach { kind ->
             val active = kind == selected
+            val enabled = kind != Kind.TRANSFER || allowTransfer
             val fill by animateColorAsState(
                 if (active) colors.surface else colors.surfaceContainerLow,
                 tween(140), label = "transaction type"
             )
             Box(Modifier.weight(1f).clip(RoundedCornerShape(13.dp))
                 .background(fill)
-                .selectable(active, role = Role.Tab, onClick = { onChange(kind) })
+                .selectable(active, enabled = enabled, role = Role.Tab, onClick = { onChange(kind) })
                 .heightIn(min = 48.dp).padding(horizontal = 2.dp),
                 contentAlignment = Alignment.Center) {
-                Text(kind.label(), color = if (active) kind.color() else colors.onSurfaceVariant,
+                Text(kind.label(), color = when {
+                    active -> kind.color()
+                    enabled -> colors.onSurfaceVariant
+                    else -> colors.onSurfaceVariant.copy(alpha = 0.42f)
+                },
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                     style = MaterialTheme.typography.labelLarge)
             }
@@ -294,7 +356,7 @@ private fun CategoryShortcuts(
         else -> favorites
     }
     // A pick from the full list remains visible even if it is outside the quick picks.
-    val visible = if (selected in shortcuts) shortcuts else listOf(selected) + shortcuts
+    val visible = if (selected in shortcuts.take(4)) shortcuts else listOf(selected) + (shortcuts - selected)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (simple) {
             Text(stringResource(R.string.add_category), style = MaterialTheme.typography.titleMedium,
@@ -334,12 +396,7 @@ private fun CategoryShortcuts(
                 ) {
                     CategoryBadge(category, 32.dp)
                     Spacer(Modifier.height(4.dp))
-                    val label = when (category) {
-                        Category.DINING -> stringResource(R.string.add_dining)
-                        Category.FUN -> stringResource(R.string.add_fun)
-                        Category.TRAVEL -> stringResource(R.string.add_travel)
-                        else -> category.label()
-                    }
+                    val label = category.label()
                     Fitted(label, MaterialTheme.typography.labelMedium.copy(
                         color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
@@ -377,6 +434,7 @@ private fun AmountPad(
     amount: Long,
     unit: MoneyUnit,
     rowHeight: Dp,
+    valid: Boolean,
     onEdit: (String) -> Unit,
     onSave: () -> Unit,
 ) {
@@ -403,7 +461,9 @@ private fun AmountPad(
                             Icon(Icons.AutoMirrored.Rounded.Backspace, stringResource(R.string.add_backspace))
                         }
                     } else {
-                        Box(button.clickable(role = Role.Button) { onEdit(appendAmountKey(raw, key)) }
+                        if (unit.scale == 0 && key == '.') {
+                            Spacer(button)
+                        } else Box(button.clickable(role = Role.Button) { onEdit(appendAmountKey(raw, key, unit)) }
                             .semantics { if (key == '.') contentDescription = decimalName },
                             contentAlignment = Alignment.Center) {
                             Text(if (key == '.') separator else key.toString(),
@@ -414,7 +474,7 @@ private fun AmountPad(
             }
         }
         Spacer(Modifier.height(6.dp))
-        Button(onClick = onSave, enabled = amount > 0, shape = RoundedCornerShape(16.dp),
+        Button(onClick = onSave, enabled = valid && amount > 0, shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
             Text(if (amount > 0) stringResource(R.string.add_save_amount, money(amount, unit))
                 else stringResource(R.string.add_save), fontWeight = FontWeight.Bold)
@@ -427,7 +487,7 @@ private fun AmountPad(
 private fun <T : Any> ChoiceSheet(
     title: String,
     choices: List<T>,
-    selected: T,
+    selected: T?,
     label: @Composable (T) -> String,
     dismiss: () -> Unit,
     onSelect: (T) -> Unit,
@@ -463,24 +523,57 @@ private const val MILLIS_PER_DAY = 86_400_000L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EntryDatePicker(date: LocalDate, today: LocalDate, dismiss: () -> Unit, update: (LocalDate) -> Unit) {
-    // Material date pickers use midnight UTC, independent of the phone's time zone.
-    val valid = remember(today) {
+private fun EntryDatePicker(
+    date: LocalDate,
+    time: LocalTime,
+    zone: String,
+    today: LocalDate,
+    dismiss: () -> Unit,
+    update: (LocalDate, LocalTime) -> Unit,
+) {
+    // The Material calendar stores UTC midnight. Interpret the selected day in the entry's zone.
+    val valid = remember(today, date) {
         object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= today.toEpochDay() * MILLIS_PER_DAY
+            override fun isSelectableDate(utcTimeMillis: Long) =
+                utcTimeMillis <= maxOf(today, date).toEpochDay() * MILLIS_PER_DAY
         }
     }
     val state = rememberDatePickerState(initialSelectedDateMillis = date.toEpochDay() * MILLIS_PER_DAY,
-        yearRange = 1900..today.year, selectableDates = valid)
+        yearRange = 1900..maxOf(today.year, date.year), selectableDates = valid)
+    val clock = rememberTimePickerState(time.hour, time.minute, is24Hour = true)
+    var showTime by rememberSaveable { mutableStateOf(false) }
+    val day = state.selectedDateMillis?.let { LocalDate.ofEpochDay(it / MILLIS_PER_DAY) }
+    val selectedTime = LocalTime.of(clock.hour, clock.minute)
+    val validTime = day != null && ZoneId.of(zone).rules.getValidOffsets(day.atTime(selectedTime)).isNotEmpty()
     DatePickerDialog(onDismissRequest = dismiss, confirmButton = {
-        TextButton(enabled = state.selectedDateMillis != null, onClick = {
-            state.selectedDateMillis?.let { update(LocalDate.ofEpochDay(it / MILLIS_PER_DAY)) }
+        TextButton(enabled = validTime, onClick = {
+            if (day != null) update(day, selectedTime)
             dismiss()
         }) { Text(stringResource(R.string.add_done)) }
     }, dismissButton = {
         TextButton(onClick = dismiss) { Text(stringResource(R.string.add_cancel)) }
     }) {
-        DatePicker(state, modifier = Modifier.verticalScroll(rememberScrollState()), showModeToggle = false)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(!showTime, { showTime = false }, {
+                    Text(day?.let { displayDate(it) } ?: stringResource(R.string.add_date))
+                }, leadingIcon = { Icon(Icons.Rounded.CalendarToday, null, Modifier.size(16.dp)) })
+                FilterChip(showTime, { showTime = true }, {
+                    Text(selectedTime.format(DateTimeFormatter.ofPattern("HH:mm", appLocale())))
+                }, leadingIcon = { Icon(Icons.Rounded.Schedule, stringResource(R.string.tx_time), Modifier.size(16.dp)) })
+            }
+            if (!validTime && day != null) {
+                Text(stringResource(R.string.tx_invalid_time), color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 20.dp))
+            }
+            if (showTime) {
+                Text(zone, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                TimePicker(clock, layoutType = TimePickerLayoutType.Vertical)
+            } else {
+                DatePicker(state, title = null, headline = null, showModeToggle = false)
+            }
+        }
     }
 }
 
@@ -491,7 +584,7 @@ private fun NoteDialog(note: String, dismiss: () -> Unit, update: (String) -> Un
     val done = { update(draft.trim()); dismiss() }
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.add_note)) },
         text = {
-            OutlinedTextField(value = draft, onValueChange = { draft = it.take(160) },
+            OutlinedTextField(value = draft, onValueChange = { draft = it.take(500) },
                 modifier = Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
                 placeholder = { Text(stringResource(R.string.add_optional)) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

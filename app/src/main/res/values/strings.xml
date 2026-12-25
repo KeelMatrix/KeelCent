@@ -43,8 +43,6 @@
     <string name="profiles">Profiles</string>
     <string name="categories">Categories</string>
     <string name="budgets">Monthly budgets</string>
-    <string name="currency">Display currency</string>
-    <string name="currency_hint">Sample rate · 1 USD = 500 KZT. Changing currency affects this profile only.</string>
     <string name="preferences">Preferences</string>
     <string name="appearance">Appearance</string>
     <string name="language">Language</string>
@@ -53,18 +51,13 @@
     <string name="dark_mode">Dark</string>
     <string name="lang_en">English</string>
     <string name="lang_ru">Russian</string>
-    <string name="sample_data">Sample data</string>
-    <string name="sample_explanation">Finances reset when the app process restarts. Appearance and preferences stay on this device.</string>
     <string name="future">Coming later</string>
     <string name="planned">Sign-in, member invitations and cloud sync</string>
     <string name="edit_profile">Rename profile</string>
     <string name="new_profile">Create profile</string>
     <string name="new_account">Add account</string>
-    <string name="rename_account">Rename account</string>
     <string name="title_name">Name</string>
     <string name="opening">Opening balance</string>
-    <string name="favorite_hint">Star categories to keep them close on the transaction keypad.</string>
-    <string name="favorite">Favourite</string>
     <string name="select_profile">Switch profile</string>
     <string name="no_budget">Set a monthly budget</string>
     <string name="currency_usd">US dollar</string>

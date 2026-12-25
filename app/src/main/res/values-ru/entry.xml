@@ -1,7 +1,4 @@
 <resources>
-    <string name="add_dining">Кафе</string>
-    <string name="add_fun">Досуг</string>
-    <string name="add_travel">Поездки</string>
     <string name="add_title">Новая операция</string>
     <string name="add_close">Закрыть</string>
     <string name="add_save">Сохранить</string>
@@ -25,4 +22,24 @@
     <string name="add_backspace">Удалить последнюю цифру</string>
     <string name="add_clear">Очистить сумму</string>
     <string name="add_decimal">Десятичный разделитель</string>
+    <string name="tx_duplicate_title">Копия операции</string>
+    <string name="tx_edit_title">Изменить операцию</string>
+    <string name="tx_edit">Изменить</string>
+    <string name="tx_duplicate">Дублировать</string>
+    <string name="tx_delete">Удалить</string>
+    <string name="tx_confirm_delete">Переместить в корзину?</string>
+    <string name="tx_confirm_delete_body">Операция (%1$s, %2$s) перестанет учитываться в балансах и отчётах. Её можно будет восстановить из корзины.</string>
+    <string name="tx_confirm_restore">Восстановить операцию?</string>
+    <string name="tx_restore">Восстановить</string>
+    <string name="tx_trash">Корзина</string>
+    <string name="tx_empty_trash">Нет удалённых операций</string>
+    <string name="tx_trash_hint">Нажмите на операцию, чтобы просмотреть и восстановить её.</string>
+    <string name="tx_time">Время</string>
+    <string name="tx_date_time">Дата и время</string>
+    <string name="tx_invalid_time">В этом часовом поясе такого времени нет. Выберите другое время.</string>
+    <string name="tx_choose">Выбрать</string>
+    <string name="tx_accounts_required">Выберите активные счета. Добавить или восстановить их можно в настройках.</string>
+    <string name="tx_payer_required">Выберите активного участника профиля.</string>
+    <string name="tx_category_required">Выберите категорию или добавьте её в настройках.</string>
+    <string name="tx_transfer_required">Добавьте второй счёт для переводов.</string>
 </resources>

@@ -1,7 +1,4 @@
 <resources>
-    <string name="add_dining">Dining out</string>
-    <string name="add_fun">Leisure</string>
-    <string name="add_travel">Travel</string>
     <string name="add_title">Add transaction</string>
     <string name="add_close">Close</string>
     <string name="add_save">Save</string>
@@ -25,4 +22,24 @@
     <string name="add_backspace">Delete last digit</string>
     <string name="add_clear">Clear amount</string>
     <string name="add_decimal">Decimal separator</string>
+    <string name="tx_duplicate_title">Duplicate transaction</string>
+    <string name="tx_edit_title">Edit transaction</string>
+    <string name="tx_edit">Edit</string>
+    <string name="tx_duplicate">Duplicate</string>
+    <string name="tx_delete">Delete</string>
+    <string name="tx_confirm_delete">Move to Trash?</string>
+    <string name="tx_confirm_delete_body">This transaction (%1$s, %2$s) will no longer affect your balances or reports. You can restore it from Trash.</string>
+    <string name="tx_confirm_restore">Restore this transaction?</string>
+    <string name="tx_restore">Restore</string>
+    <string name="tx_trash">Trash</string>
+    <string name="tx_empty_trash">No deleted transactions</string>
+    <string name="tx_trash_hint">Tap a transaction to review and restore it.</string>
+    <string name="tx_time">Time</string>
+    <string name="tx_date_time">Date and time</string>
+    <string name="tx_invalid_time">This time does not exist in the selected time zone. Choose another time.</string>
+    <string name="tx_choose">Select</string>
+    <string name="tx_accounts_required">Select active accounts. You can add or restore them in Settings.</string>
+    <string name="tx_payer_required">Select an active payer in this profile.</string>
+    <string name="tx_category_required">Choose a category or add one in Settings.</string>
+    <string name="tx_transfer_required">Add a second account to make transfers.</string>
 </resources>

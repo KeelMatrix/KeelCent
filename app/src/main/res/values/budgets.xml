@@ -7,14 +7,17 @@
     <string name="budget_remaining">Remaining this month</string>
     <string name="budget_over">Over budget</string>
     <string name="budget_unallocated">Includes %1$s spent in categories without a limit.</string>
-    <string name="budget_no_limits">Set a monthly limit for any category below.</string>
+    <string name="budget_no_limits">No monthly limits yet</string>
     <string name="budget_categories">Category limits</string>
     <string name="budget_none">No limit</string>
     <string name="budget_ratio">%1$s / %2$s</string>
     <string name="budget_edit">Edit budget for %1$s</string>
     <string name="budget_history">View transactions</string>
     <string name="budget_zero">Enter 0 to remove this limit.</string>
-    <string name="budget_format">Use up to 8 digits and 2 decimal places.</string>
+    <string name="budget_format">Use up to 12 whole digits and %1$d decimal places.</string>
+    <string name="budget_whole">Enter a whole number of up to 12 digits.</string>
+    <string name="budget_grouping">Each limit includes spending in all its subcategories.</string>
+    <string name="budget_empty">Create or restore an expense category in Settings to set a budget.</string>
     <string name="budget_save">Save</string>
     <string name="budget_cancel">Cancel</string>
 </resources>

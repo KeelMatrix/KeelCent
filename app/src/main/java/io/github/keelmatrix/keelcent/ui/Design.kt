@@ -89,32 +89,26 @@ fun Kind.label() = stringResource(when (this) {
 })
 
 @Composable
-fun Category.label() = stringResource(when (this) {
-    Category.GROCERIES -> R.string.groceries
-    Category.DINING -> R.string.dining
-    Category.TRANSPORT -> R.string.transport
-    Category.HOME -> R.string.housing
-    Category.SHOPPING -> R.string.shopping
-    Category.HEALTH -> R.string.health
-    Category.FUN -> R.string.entertainment
-    Category.TRAVEL -> R.string.travel
-    Category.SALARY -> R.string.salary
-    Category.OTHER_INCOME -> R.string.other_income
-    Category.TRANSFER -> R.string.transfer
-})
+fun Category.label() = name.localized()
 
-fun Category.icon(): ImageVector = when (this) {
-    Category.GROCERIES -> Icons.Rounded.ShoppingCart
-    Category.DINING -> Icons.Rounded.Restaurant
-    Category.TRANSPORT -> Icons.Rounded.DirectionsCar
-    Category.HOME -> Icons.Rounded.Home
-    Category.SHOPPING -> Icons.Rounded.ShoppingBag
-    Category.HEALTH -> Icons.Rounded.MedicalServices
-    Category.FUN -> Icons.Rounded.Movie
-    Category.TRAVEL -> Icons.Rounded.Flight
-    Category.SALARY -> Icons.Rounded.Work
-    Category.OTHER_INCOME -> Icons.Rounded.Payments
-    Category.TRANSFER -> Icons.Rounded.SwapHoriz
+@Composable
+internal fun archiveLabel(name: String, archived: Boolean): String =
+    if (archived) stringResource(R.string.display_archived, name) else name
+
+fun Category.icon() = icon.icon()
+
+fun Symbol.icon(): ImageVector = when (this) {
+    Symbol.GROCERIES -> Icons.Rounded.ShoppingCart
+    Symbol.DINING -> Icons.Rounded.Restaurant
+    Symbol.TRANSPORT -> Icons.Rounded.DirectionsCar
+    Symbol.HOME -> Icons.Rounded.Home
+    Symbol.SHOPPING -> Icons.Rounded.ShoppingBag
+    Symbol.HEALTH -> Icons.Rounded.MedicalServices
+    Symbol.FUN -> Icons.Rounded.Movie
+    Symbol.TRAVEL -> Icons.Rounded.Flight
+    Symbol.SALARY -> Icons.Rounded.Work
+    Symbol.OTHER_INCOME -> Icons.Rounded.Payments
+    Symbol.TRANSFER -> Icons.Rounded.SwapHoriz
 }
 
 @Composable
@@ -129,24 +123,29 @@ fun Kind.color() = when (this) {
 }
 
 @Composable
-fun Category.color() = when (this) {
-    Category.GROCERIES -> tone(0xFF118461, 0xFF4FD3A5)
-    Category.DINING -> tone(0xFFCB671D, 0xFFFFAB68)
-    Category.TRANSPORT -> tone(0xFF3277CA, 0xFF77BDFF)
-    Category.HOME -> tone(0xFF6355DE, 0xFFA599FF)
-    Category.SHOPPING -> tone(0xFFC64685, 0xFFFF8FC2)
-    Category.HEALTH -> tone(0xFFD04452, 0xFFFF818D)
-    Category.FUN -> tone(0xFF914CC4, 0xFFCF8BFF)
-    Category.TRAVEL -> tone(0xFF04889D, 0xFF51CEEB)
-    else -> kind.color()
-}
+fun Category.color() = tint.color()
 
 @Composable
-fun Member.color() = when (id % 3) {
-    1 -> Category.HOME.color()
-    2 -> Category.SHOPPING.color()
-    else -> Category.TRAVEL.color()
+fun Symbol.color() = when (this) {
+    Symbol.GROCERIES -> tone(0xFF118461, 0xFF4FD3A5)
+    Symbol.DINING -> tone(0xFFCB671D, 0xFFFFAB68)
+    Symbol.TRANSPORT -> tone(0xFF3277CA, 0xFF77BDFF)
+    Symbol.HOME -> tone(0xFF6355DE, 0xFFA599FF)
+    Symbol.SHOPPING -> tone(0xFFC64685, 0xFFFF8FC2)
+    Symbol.HEALTH -> tone(0xFFD04452, 0xFFFF818D)
+    Symbol.FUN -> tone(0xFF914CC4, 0xFFCF8BFF)
+    Symbol.TRAVEL -> tone(0xFF04889D, 0xFF51CEEB)
+    Symbol.SALARY, Symbol.OTHER_INCOME -> Kind.INCOME.color()
+    Symbol.TRANSFER -> Kind.TRANSFER.color()
 }
+
+private val avatarPalette = listOf(
+    Symbol.HOME, Symbol.SHOPPING, Symbol.TRAVEL, Symbol.DINING,
+    Symbol.FUN, Symbol.TRANSPORT, Symbol.HEALTH, Symbol.GROCERIES
+)
+
+@Composable
+fun Member.color() = avatarPalette[Math.floorMod(id.hashCode(), avatarPalette.size)].color()
 
 @Composable
 fun CategoryBadge(category: Category, size: Dp = 40.dp) {
@@ -168,12 +167,14 @@ fun MemberAvatar(member: Member, size: Dp = 32.dp) {
 
 internal fun formatMoney(amount: Long, unit: MoneyUnit, locale: Locale): String {
     val number = NumberFormat.getNumberInstance(locale).apply {
-        minimumFractionDigits = if (unit == MoneyUnit.USD || amount % 100 != 0L) 2 else 0
-        maximumFractionDigits = 2
-    }.format(BigDecimal.valueOf(amount, 2).abs())
+        val hideFraction = unit == MoneyUnit.KZT && amount % 100 == 0L
+        minimumFractionDigits = if (hideFraction) 0 else unit.scale
+        maximumFractionDigits = unit.scale
+    }.format(BigDecimal.valueOf(amount, unit.scale).abs())
     val sign = if (amount < 0) "−" else ""
     return sign + when {
         unit == MoneyUnit.KZT -> number + " ₸"
+        unit != MoneyUnit.USD -> number + " " + unit.name
         locale.language == "ru" -> number + " $"
         else -> "$" + number
     }

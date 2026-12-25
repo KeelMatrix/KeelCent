@@ -42,7 +42,7 @@ fun History(
 ) {
     var filter by rememberSaveable(profile.id, initial) { mutableStateOf(initial) }
     var query by rememberSaveable(profile.id, initial) { mutableStateOf("") }
-    val categories = Category.entries.associateWith { it.label() }
+    val categories = (profile.categories + Category.TRANSFER).associateWith { it.label() }
     val kinds = Kind.entries.associateWith { it.label() }
     val groups = remember(profile, filter, query, categories, kinds) {
         filter.entries(profile, query, categories, kinds).groupBy { it.date }
@@ -181,6 +181,16 @@ private fun HistoryFilters(
         (listOfNotNull(latest, latest.minusMonths(1), filter.month) +
             profile.entries.map { YearMonth.from(it.date) }).distinct().sortedDescending()
     }
+    val categories = remember(profile.categories) {
+        val children = profile.categories.groupBy { it.parentId }
+        buildList {
+            children[null].orEmpty().forEach { parent ->
+                add(parent)
+                addAll(children[parent.id].orEmpty())
+            }
+            add(Category.TRANSFER)
+        }
+    }
     FlowRow(
         Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -202,11 +212,16 @@ private fun HistoryFilters(
         ) { onChange(filter.copy(month = it)) }
         HistoryMenu(
             stringResource(R.string.history_member), stringResource(R.string.history_all_members),
-            profile.members, profile.members.find { it.id == filter.memberId }, { it.name.localized() }
+            profile.members, profile.members.find { it.id == filter.memberId },
+            { archiveLabel(it.name.localized(), it.archived) }
         ) { onChange(filter.copy(memberId = it?.id)) }
         HistoryMenu(
             stringResource(R.string.history_category), stringResource(R.string.history_all_categories),
-            Category.entries, filter.category, { it.label() }
+            categories, categories.find { it.id == filter.category?.id }, {
+                val parent = if (it.parentId == null) null else profile.root(it)
+                val name = if (parent == null) it.label() else parent.label() + " › " + it.label()
+                archiveLabel(name, it.archived || parent?.archived == true)
+            }
         ) { category ->
             val kind = filter.kind?.takeIf { category == null || category.kind == it }
             onChange(filter.copy(category = category, kind = kind))

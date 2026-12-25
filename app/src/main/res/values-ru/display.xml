@@ -1,0 +1,4 @@
+<resources>
+    <string name="display_archived">%1$s (в архиве)</string>
+    <string name="display_start">Нажмите «+», чтобы добавить первую операцию.</string>
+</resources>

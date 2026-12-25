@@ -1,0 +1,4 @@
+<resources>
+    <string name="display_archived">%1$s (archived)</string>
+    <string name="display_start">Tap + to record your first transaction.</string>
+</resources>

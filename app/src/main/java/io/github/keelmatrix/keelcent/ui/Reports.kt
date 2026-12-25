@@ -48,22 +48,13 @@ import java.time.YearMonth
 import kotlin.math.abs
 import kotlin.math.atan2
 
-private class MonthSummary(val month: YearMonth, profile: Profile) {
-    private val entries = profile.entries.filter { YearMonth.from(it.date) == month }
-    val income = entries.total(Kind.INCOME)
-    val spent = entries.total(Kind.EXPENSE)
-    private val expenses = entries.filter { it.kind == Kind.EXPENSE }
-    val categories = expenses.groupBy { it.category }.mapValues { it.value.sumOf(Entry::amount) }
-    val members = expenses.groupBy { it.memberId }.mapValues { it.value.sumOf(Entry::amount) }
-}
-
 private data class Share(
     val spent: Long,
     val previous: Long,
     val category: Category? = null,
     val member: Member? = null
 ) {
-    val key = category?.name ?: requireNotNull(member).id.toString()
+    val key = category?.id ?: requireNotNull(member).id
 
     @Composable
     fun label() = category?.label() ?: requireNotNull(member).name.localized()
@@ -76,7 +67,7 @@ private data class Share(
 fun Reports(
     profile: Profile,
     today: LocalDate,
-    onDrill: (month: YearMonth, kind: Kind, category: Category?, memberId: Int?) -> Unit
+    onDrill: (month: YearMonth, kind: Kind, category: Category?, memberId: String?) -> Unit
 ) {
     val latest = YearMonth.from(today)
     val periods = remember(profile.entries, latest) {
@@ -86,9 +77,9 @@ fun Reports(
     var month by rememberSaveable(profile.id, latest) { mutableStateOf(latest) }
     var byMember by rememberSaveable { mutableStateOf(false) }
     var focus by rememberSaveable(profile.id, month, byMember) { mutableStateOf<String?>(null) }
-    val current = remember(profile, month) { MonthSummary(month, profile) }
-    val previous = remember(profile, month) { MonthSummary(month.minusMonths(1), profile) }
-    val shares = remember(current, previous, byMember) {
+    val current = remember(profile, month) { profile.monthSummary(month) }
+    val previous = remember(profile, month) { profile.monthSummary(month.minusMonths(1)) }
+    val shares = remember(current, previous, byMember, profile.members) {
         val groups = if (byMember) {
             profile.members.map {
                 Share(current.members[it.id] ?: 0L, previous.members[it.id] ?: 0L, member = it)

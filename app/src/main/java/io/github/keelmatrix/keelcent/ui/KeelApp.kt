@@ -38,21 +38,53 @@ enum class Page(val title: Int, val icon: ImageVector) {
     SETTINGS(R.string.settings, Icons.Rounded.Settings)
 }
 
-enum class Panel { PROFILES, ACCOUNTS, CATEGORIES, BUDGETS, CURRENCY, LANGUAGE, APPEARANCE }
+enum class Panel { PROFILES, ACCOUNTS, PAYERS, CATEGORIES, BUDGETS, CURRENCY, TRASH, LANGUAGE, APPEARANCE }
 
 @Composable
 fun KeelApp(model: KeelViewModel) {
-    val profile = model.active
+    val current = model.current
+    if (model.error) AlertDialog(
+        onDismissRequest = model::dismissError,
+        title = { Text(stringResource(R.string.write_error)) },
+        text = { Text(stringResource(R.string.check_details)) },
+        confirmButton = { TextButton(onClick = model::dismissError) { Text(stringResource(R.string.close)) } }
+    )
+    if (model.loading || model.failed || current == null) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.Center) {
+                when {
+                    model.loading -> CircularProgressIndicator()
+                    model.failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(stringResource(R.string.open_error), Modifier.padding(20.dp))
+                        Button(onClick = model::reload) { Text(stringResource(R.string.retry_load)) }
+                    }
+                    else -> Onboarding(model)
+                }
+            }
+        }
+    } else key(current.id) { Workspace(model, current) }
+}
+
+@Composable
+private fun Workspace(model: KeelViewModel, profile: Profile) {
     val today = model.today
     var tab by rememberSaveable { mutableStateOf(Page.HOME) }
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var drill by rememberSaveable { mutableStateOf<HistoryFilter?>(null) }
-    var entryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var entryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var initialId by rememberSaveable { mutableStateOf<String?>(null) }
+    var duplicate by rememberSaveable { mutableStateOf(false) }
     val state = rememberSaveableStateHolder()
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val success = stringResource(R.string.saved)
+    val success = stringResource(if (initialId != null && !duplicate) R.string.changed_entry else R.string.saved)
+    fun startEntry(initial: Entry? = null, copy: Boolean = false) {
+        initialId = initial?.id
+        duplicate = copy
+        entryId = null
+        adding = true
+    }
 
     fun navigate(page: Page) {
         tab = page
@@ -84,21 +116,30 @@ fun KeelApp(model: KeelViewModel) {
                 bottomBar = {
                     if (!adding) BottomTabs(
                         current = if (drill != null) Page.HISTORY else tab,
-                        onTab = ::navigate, onAdd = { adding = true }
+                        onTab = ::navigate, onAdd = { startEntry() }
                     )
                 }
             ) { padding ->
                 Box(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
                     when {
                         adding -> Box(Modifier.navigationBarsPadding()) {
-                            AddTransaction(profile, today, model.preferences.favorites, ::back) {
-                                model.add(it)
-                                navigate(Page.HOME)
-                                state.removeState("HOME-${profile.id}")
-                                scope.launch { snack.showSnackbar(success, duration = SnackbarDuration.Short) }
+                            val initial = profile.entries.find { it.id == initialId }
+                            if (initialId != null && initial == null) {
+                                LaunchedEffect(initialId) { adding = false }
+                            } else key(profile.id, initialId, duplicate) {
+                                AddTransaction(profile, today, profile.favorites, ::back, initial, duplicate) { entry ->
+                                    model.save(entry) {
+                                        if (initial == null) {
+                                            state.removeState("HOME-${profile.id}")
+                                            navigate(Page.HOME)
+                                        } else adding = false
+                                        scope.launch { snack.showSnackbar(success, duration = SnackbarDuration.Short) }
+                                    }
+                                }
                             }
                         }
                         drill != null -> History(profile, today, drill!!, { entryId = it.id }, ::back)
+                        panel == Panel.TRASH -> Trash(profile, { model.trash(it, false) }, ::back)
                         panel == Panel.BUDGETS -> Budgets(profile, today, model::setBudget, {
                             drill = HistoryFilter(YearMonth.from(today), Kind.EXPENSE, it)
                         }, ::back)
@@ -123,7 +164,7 @@ fun KeelApp(model: KeelViewModel) {
                         }
                     }
                     if (!adding && drill == null) {
-                        panel?.takeUnless { it == Panel.BUDGETS }?.let { current ->
+                        panel?.takeUnless { it == Panel.BUDGETS || it == Panel.TRASH }?.let { current ->
                             Manage(current, model, close = { panel = null }, onProfile = {
                                 model.select(it)
                                 navigate(Page.HOME)
@@ -131,7 +172,12 @@ fun KeelApp(model: KeelViewModel) {
                         }
                     }
                     entryId?.let { id ->
-                        profile.entries.find { it.id == id }?.let { EntryDetails(profile, it) { entryId = null } }
+                        profile.entries.find { it.id == id }?.let { entry ->
+                            EntryDetails(profile, entry, { startEntry(entry) }, { startEntry(entry, true) }, {
+                                model.trash(entry, true)
+                                entryId = null
+                            }) { entryId = null }
+                        }
                     }
                 }
             }

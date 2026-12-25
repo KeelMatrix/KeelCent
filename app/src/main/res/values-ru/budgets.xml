@@ -7,14 +7,17 @@
     <string name="budget_remaining">Остаток на месяц</string>
     <string name="budget_over">Перерасход</string>
     <string name="budget_unallocated">В том числе %1$s в категориях без лимита.</string>
-    <string name="budget_no_limits">Задайте месячный лимит для любой категории ниже.</string>
+    <string name="budget_no_limits">Месячные лимиты пока не заданы</string>
     <string name="budget_categories">Лимиты по категориям</string>
     <string name="budget_none">Без лимита</string>
     <string name="budget_ratio">%1$s / %2$s</string>
     <string name="budget_edit">Изменить лимит для категории «%1$s»</string>
     <string name="budget_history">Посмотреть операции</string>
     <string name="budget_zero">Введите 0, чтобы убрать лимит.</string>
-    <string name="budget_format">До 8 цифр до запятой и 2 после неё.</string>
+    <string name="budget_format">До 12 цифр до запятой и %1$d после неё.</string>
+    <string name="budget_whole">Введите целое число длиной до 12 цифр.</string>
+    <string name="budget_grouping">Лимит категории учитывает расходы по всем её подкатегориям.</string>
+    <string name="budget_empty">Создайте или восстановите категорию расходов в настройках, чтобы задать лимит.</string>
     <string name="budget_save">Сохранить</string>
     <string name="budget_cancel">Отмена</string>
 </resources>

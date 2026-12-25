@@ -33,8 +33,14 @@ No Firebase configuration, Node.js, service account, Android Studio or emulator 
 Enable developer options and USB debugging on a test phone. Connect a data cable and approve the computer on the unlocked device. Use `adb devices -l` to confirm the state is `device`. Replace `SERIAL` below with the selected device's serial.
 
 ```sh
-adb -s SERIAL install -r app/build/outputs/apk/debug/app-debug.apk
-adb -s SERIAL install -r app/build/outputs/apk/debug2/app-debug2.apk
+adb -s SERIAL shell am get-current-user
+```
+
+Use the returned number for `USER_ID` to install in the active device profile.
+
+```sh
+adb -s SERIAL install --user USER_ID -r app/build/outputs/apk/debug/app-debug.apk
+adb -s SERIAL install --user USER_ID -r app/build/outputs/apk/debug2/app-debug2.apk
 ```
 
 The apps have independent storage. Test changing a profile, adding all three transaction types, searching History and opening a report breakdown. Compare balances before and after transfers. Verify both languages and appearance modes, including after relaunch. In-memory finances reset with the process. Currency selection uses a fixed sample rate of 500 KZT per USD.

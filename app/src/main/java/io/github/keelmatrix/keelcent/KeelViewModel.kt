@@ -2,6 +2,7 @@ package io.github.keelmatrix.keelcent
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -13,6 +14,12 @@ import java.time.LocalDate
 
 enum class Appearance { SYSTEM, LIGHT, DARK }
 enum class Language { SYSTEM, ENGLISH, RUSSIAN }
+
+internal val Context.interfacePreferences: SharedPreferences
+    get() = getSharedPreferences("interface", Context.MODE_PRIVATE)
+
+internal val SharedPreferences.savedLanguage: Language
+    get() = Language.valueOf(getString("language", Language.SYSTEM.name)!!)
 
 data class UiPreferences(
     val appearance: Appearance,
@@ -26,7 +33,7 @@ private val defaultFavorites = listOf(
 )
 
 class KeelViewModel(application: Application) : AndroidViewModel(application) {
-    private val prefs = application.getSharedPreferences("interface", Context.MODE_PRIVATE)
+    private val prefs = application.interfacePreferences
     var today by mutableStateOf(LocalDate.now())
         private set
 
@@ -40,7 +47,7 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     var preferences by mutableStateOf(
         UiPreferences(
             Appearance.valueOf(prefs.getString("appearance", "SYSTEM")!!),
-            Language.valueOf(prefs.getString("language", "SYSTEM")!!),
+            prefs.savedLanguage,
             prefs.getString("favorites", null)?.split(',')?.filter(String::isNotBlank)
                 ?.map(Category::valueOf) ?: defaultFavorites,
             prefs.getBoolean("masked", false)

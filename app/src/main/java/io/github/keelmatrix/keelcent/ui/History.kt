@@ -1,10 +1,9 @@
 package io.github.keelmatrix.keelcent.ui
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -99,26 +98,36 @@ fun History(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() })
         )
-        HistoryFilters(profile, today, filter) {
-            filter = it
-            focus.clearFocus()
-        }
-        if (groups.isEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    stringResource(if (filtered) R.string.history_no_results else R.string.history_empty),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center
-                )
-                if (filtered) TextButton(onClick = ::reset) { Text(stringResource(R.string.history_show_all)) }
+        val filters: @Composable () -> Unit = {
+            HistoryFilters(profile, today, filter) {
+                filter = it
+                focus.clearFocus()
             }
-        } else key(profile.id, query, filter) {
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            // Short windows need the full list height once the filter chips wrap.
+            val pinFilters = maxHeight >= 320.dp
             LazyColumn(
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
-                modifier = Modifier.fillMaxWidth().weight(1f)
+                state = key(profile.id, query, filter) { rememberLazyListState() },
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)
             ) {
+                if (pinFilters) {
+                    stickyHeader { Surface(color = MaterialTheme.colorScheme.background, content = filters) }
+                } else {
+                    item { filters() }
+                }
+                if (groups.isEmpty()) item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            stringResource(if (filtered) R.string.history_no_results else R.string.history_empty),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center
+                        )
+                        if (filtered) TextButton(onClick = ::reset) { Text(stringResource(R.string.history_show_all)) }
+                    }
+                }
                 groups.forEach { (day, entries) ->
                     item(key = day.toString()) { DayHeading(day, today, entries, profile.unit) }
                     items(entries, key = { it.id }) { entry ->
@@ -172,9 +181,8 @@ private fun HistoryFilters(
         (listOfNotNull(latest, latest.minusMonths(1), filter.month) +
             profile.entries.map { YearMonth.from(it.date) }).distinct().sortedDescending()
     }
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 4.dp),
+    FlowRow(
+        Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (filter.kind != null) {

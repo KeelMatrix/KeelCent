@@ -1,5 +1,6 @@
 package io.github.keelmatrix.keelcent
 
+import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -8,17 +9,26 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import io.github.keelmatrix.keelcent.ui.IndigoTheme
 import io.github.keelmatrix.keelcent.ui.KeelApp
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<KeelViewModel>()
+    private lateinit var appliedLanguage: Language
+
+    override fun attachBaseContext(newBase: Context) {
+        // Dialogs and popups create separate composition roots from the activity context.
+        appliedLanguage = newBase.interfacePreferences.savedLanguage
+        val locale = when (appliedLanguage) {
+            Language.SYSTEM -> newBase.resources.configuration.locales[0]
+                .takeIf { it.language == "ru" } ?: Locale.US
+            Language.ENGLISH -> Locale.US
+            Language.RUSSIAN -> Locale.forLanguageTag("ru-RU")
+        }
+        super.attachBaseContext(newBase.createConfigurationContext(Configuration().apply { setLocale(locale) }))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,21 +44,10 @@ class MainActivity : ComponentActivity() {
                 val bars = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
                 enableEdgeToEdge(bars, bars)
             }
-            val base = LocalConfiguration.current
-            val locale = when (options.language) {
-                Language.SYSTEM -> if (base.locales[0].language == "ru") base.locales[0] else Locale.US
-                Language.ENGLISH -> Locale.US
-                Language.RUSSIAN -> Locale.forLanguageTag("ru-RU")
+            LaunchedEffect(options.language) {
+                if (options.language != appliedLanguage) recreate()
             }
-            val localized = remember(locale, base) {
-                createConfigurationContext(Configuration(base).apply { setLocale(locale) })
-            }
-            CompositionLocalProvider(
-                LocalConfiguration provides localized.resources.configuration,
-                LocalContext provides localized
-            ) {
-                IndigoTheme(dark) { KeelApp(model) }
-            }
+            IndigoTheme(dark) { KeelApp(model) }
         }
     }
 

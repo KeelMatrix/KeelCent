@@ -2,6 +2,8 @@ import com.android.build.api.variant.HostTestBuilder
 
 plugins {
     id("com.android.application")
+    id("com.google.devtools.ksp")
+    id("androidx.room")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -13,8 +15,8 @@ android {
         applicationId = "io.github.keelmatrix.keelcent"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     buildTypes {
@@ -28,6 +30,14 @@ android {
         }
     }
 
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        all {
+            it.maxHeapSize = "768m"
+            it.maxParallelForks = 1
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        }
+    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -45,7 +55,14 @@ androidComponents {
     }
 }
 
+room { schemaDirectory("$projectDir/schemas") }
+
 dependencies {
+    implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.room:room-ktx:2.8.5")
+    ksp("androidx.room:room-compiler:2.8.5")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.room:room-testing:2.8.5")
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.core:core-ktx:1.20.0")

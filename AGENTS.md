@@ -2,7 +2,9 @@
 
 ## Scope and safety
 
-Milestone 3 covers the offline financial engine and durable local records. Milestone 2 is approved. Obtain the owner's approval for the architecture and data model before implementing the database. Preserve the Indigo interface, both languages, themes and side-by-side variants. Never change cloud infrastructure, deploy rules or add authentication, synchronization, production resources, monitoring, billing or CI/CD in this milestone.
+Milestone 3 covers the offline financial engine and durable local records. The owner approved Room, the data model, all ten product recommendations and version 0.2.0. Preserve the Indigo interface, both languages, themes and side-by-side variants. Never change cloud infrastructure, deploy rules or add authentication, synchronization, production resources, monitoring, billing or CI/CD in this milestone.
+
+**Standing rule for every milestone.** Once the user approves a milestone's scope, complete implementation, debugging, tests, documentation, validated commits, pushes and delivery autonomously. Make reasonable decisions independently and explain them transparently. Avoid intermediate approval checkpoints. Ask only for genuine blockers, necessary human actions or authorization beyond the agreed scope. Stop after delivering the verified milestone and await approval for the next one.
 
 * Fresh installs start without financial records. Keep sample ledgers in tests and development previews only. Preserve user interface preferences through upgrades. Never turn prototype examples into user records.
 * Preserve amounts in their original currency with exact fractional precision. Remove the fixed conversion and universal storage currency. No invented exchange rates. Keep transfers atomic, within one profile, and out of income and spending.

@@ -10,6 +10,10 @@ captures/
 *.aab
 *.apks
 *.hprof
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
 
 # Firebase project selection, client settings and local state
 .firebaserc

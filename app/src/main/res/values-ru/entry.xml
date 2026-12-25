@@ -42,4 +42,5 @@
     <string name="tx_payer_required">Выберите активного участника профиля.</string>
     <string name="tx_category_required">Выберите категорию или добавьте её в настройках.</string>
     <string name="tx_transfer_required">Добавьте второй счёт для переводов.</string>
+    <string name="dining_short">Кафе</string>
 </resources>

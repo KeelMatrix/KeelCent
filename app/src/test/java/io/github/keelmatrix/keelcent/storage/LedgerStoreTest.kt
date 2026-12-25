@@ -206,6 +206,23 @@ class LedgerStoreTest {
     }
 
     @Test
+    fun currencyAndOpeningCorrections() = runBlocking(Dispatchers.IO) {
+        var p = read(store.create("Holiday", MoneyUnit.USD, "Cash", 0))
+        p = p.applyAndRead(Change.Currency(MoneyUnit.JPY))
+        val id = p.accounts.single().id
+        p = p.applyAndRead(Change.Wallet(id, "Wallet", -200))
+        assertTrue(runCatching { store.change(p, Change.Currency(MoneyUnit.KZT)) }.isFailure)
+        p = p.applyAndRead(Change.Save(p.expense().copy(amount = 30)))
+        p = p.applyAndRead(Change.Wallet(id, "Wallet", 120))
+        reopen()
+        assertEquals(p, read(p.id))
+        assertEquals(90L, p.balance)
+        assertEquals(30L, p.entries.total(Kind.EXPENSE))
+        assertEquals("JPY", db.ledger().accounts(p.id).single().currency)
+        assertEquals("JPY", db.ledger().entries(p.id).single().currency)
+    }
+
+    @Test
     fun staleWriterRejectedAndObserverUpdated() = runBlocking(Dispatchers.IO) {
         val p = read(store.create("Original", MoneyUnit.USD, "Cash", 0))
         val ready = CompletableDeferred<Unit>()

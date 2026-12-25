@@ -396,7 +396,9 @@ private fun CategoryShortcuts(
                 ) {
                     CategoryBadge(category, 32.dp)
                     Spacer(Modifier.height(4.dp))
-                    val label = category.label()
+                    val fullName = category.label()
+                    val label = if (category.name.en != category.name.ru && fullName == stringResource(R.string.dining) &&
+                        appLocale().language == "ru") stringResource(R.string.dining_short) else fullName
                     Fitted(label, MaterialTheme.typography.labelMedium.copy(
                         color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium

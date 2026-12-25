@@ -14,7 +14,7 @@
     <string name="budget_edit">Edit budget for %1$s</string>
     <string name="budget_history">View transactions</string>
     <string name="budget_zero">Enter 0 to remove this limit.</string>
-    <string name="budget_format">Use up to 12 whole digits and %1$d decimal places.</string>
+    <string name="budget_format">Use up to 12 whole digits. Limit decimal places to %1$d.</string>
     <string name="budget_whole">Enter a whole number of up to 12 digits.</string>
     <string name="budget_grouping">Each limit includes spending in all its subcategories.</string>
     <string name="budget_empty">Create or restore an expense category in Settings to set a budget.</string>

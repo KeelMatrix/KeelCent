@@ -30,7 +30,7 @@ android {
         }
     }
 
-    sourceSets.getByName("test").resources.srcDir("schemas")
+    sourceSets.getByName("test").resources.directories.add("schemas")
     testOptions.unitTests {
         isIncludeAndroidResources = true
         all {

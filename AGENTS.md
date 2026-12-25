@@ -38,6 +38,13 @@ For balances and sample integrity use `./gradlew :app:testDebugUnitTest --tests 
 
 For entry parsing, keyboard boundaries and money formatting use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.ui.AmountTest`. Use `./gradlew :app:processDebugResources :app:processDebug2Resources` for resource changes. Reports are under `app/build/reports/`.
 
+### Full verification
+
+* Run `./gradlew :app:assembleDebug :app:assembleDebug2 :app:testDebugUnitTest :app:testDebug2UnitTest :app:lintDebug :app:lintDebug2 --continue --no-scan`. Inspect `app/build/test-results/testDebugUnitTest` and `testDebug2UnitTest` for failures. Check `app/build/reports/lint-results-debug.txt` and `lint-results-debug2.txt`. The second build type explicitly enables host tests in `androidComponents`.
+* Inspect `apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk` and `aapt2 dump badging app/build/outputs/apk/debug/app-debug.apk` locally. Substitute `debug2/app-debug2.apk` for the second build. Verify the intended application IDs, version, SDK levels and distinct launcher labels. Do not publish personal certificate values.
+* Debug-only Compose previews live in `app/src/debug/java/io/github/keelmatrix/keelcent/ui/Previews.kt`. With the Android CLI, render a narrow Russian entry screen using `android --no-metrics preview render :app --fqn=io.github.keelmatrix.keelcent.ui.PreviewsKt.AddLight`. Repeat the flag for `AddDark`, `HomeLight`, `HomeDark`, `HistoryDark`, `ReportsLight`, `BudgetsLight` and `SettingsDark`. Use an output directory outside the checkout. These previews freeze the sample date and skip system bars.
+* Follow the physical installation guide in `docs/development.md`. Select only the authorized serial. Confirm KeelCent is foreground before capturing the screen and filter logcat to its process. Verify add, account-to-account transfer, report drill-down, filtering, language and theme persistence after restart. Never treat a host preview as proof of phone behavior.
+
 From the repository root, substitute the host's Gradle wrapper launcher as appropriate. For a build-only change, start with `./gradlew :app:checkDebugAarMetadata :app:checkDebug2AarMetadata`. Run targeted unit tests when changing data or filtering. Before delivery, run both variants' unit tests, lint and assemblies. Check each APK signature and manifest with SDK tools. Verify UI on a user-authorized physical test device, including both languages and themes. Avoid storing device identifiers or unrelated phone data. Record gaps honestly.
 
 Keep this file current with the source map, interaction contracts and verified commands as the project evolves.

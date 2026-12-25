@@ -32,9 +32,9 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
 
     // At the sample rate one tiyn is the smallest representable amount in either currency.
     private val repository = SampleRepository(today, storeInTiyn = true)
-    private val originalIds = repository.profiles.map { it.id }
-    private val units = originalIds.associateWith { id ->
-        MoneyUnit.valueOf(prefs.getString("unit_$id", if (id == 2) "KZT" else "USD")!!)
+    private val originalIds = repository.initialUnits.keys
+    private val units = repository.initialUnits.mapValues { (id, initial) ->
+        MoneyUnit.valueOf(prefs.getString("unit_$id", initial.name)!!)
     }.toMutableMap()
 
     var preferences by mutableStateOf(

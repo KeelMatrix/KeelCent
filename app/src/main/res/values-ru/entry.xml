@@ -1,4 +1,7 @@
 <resources>
+    <string name="add_dining">Кафе</string>
+    <string name="add_fun">Досуг</string>
+    <string name="add_travel">Поездки</string>
     <string name="add_title">Новая операция</string>
     <string name="add_close">Закрыть</string>
     <string name="add_save">Сохранить</string>

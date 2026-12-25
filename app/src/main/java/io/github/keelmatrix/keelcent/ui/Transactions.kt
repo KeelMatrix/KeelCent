@@ -53,7 +53,7 @@ fun TransactionRow(profile: Profile, entry: Entry, onClick: () -> Unit) {
         "$from → $to"
     } else if (note.isBlank()) profile.accounts.first { it.id == entry.accountId }.name.localized() else category
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
-        .heightIn(min = 66.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        .heightIn(min = 58.dp).padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         CategoryBadge(entry.category)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

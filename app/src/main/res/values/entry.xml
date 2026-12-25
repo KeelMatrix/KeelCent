@@ -1,4 +1,7 @@
 <resources>
+    <string name="add_dining">Dining out</string>
+    <string name="add_fun">Leisure</string>
+    <string name="add_travel">Travel</string>
     <string name="add_title">Add transaction</string>
     <string name="add_close">Close</string>
     <string name="add_save">Save</string>

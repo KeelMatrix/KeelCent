@@ -141,7 +141,7 @@ private fun DayHeading(day: LocalDate, today: LocalDate, entries: List<Entry>, u
         else -> displayDate(day)
     }
     Row(
-        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(

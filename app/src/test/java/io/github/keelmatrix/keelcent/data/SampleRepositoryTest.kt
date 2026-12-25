@@ -25,6 +25,23 @@ class SampleRepositoryTest {
     )
 
     @Test
+    fun sharedStoragePreservesBothSampleCurrenciesAndExactSmallPayments() {
+        val session = SampleRepository(today, storeInTiyn = true)
+        for (profile in session.profiles) {
+            assertEquals(MoneyUnit.KZT, profile.unit)
+            assertEquals(repository.profiles.first { it.id == profile.id },
+                profile.displayedIn(session.initialUnits.getValue(profile.id)))
+        }
+        val stored = session.profiles.first()
+        session.update(stored.withEntry(expense.copy(amount = 1)))
+        val displayed = session.profiles.first().displayedIn(MoneyUnit.USD)
+        assertEquals(household.balance, displayed.balance)
+        assertEquals(stored.balance - 1, session.profiles.first().balance)
+        assertEquals(1L, session.profiles.first().entries.first().amount)
+        assertEquals(displayed.balance, displayed.accounts.sumOf { displayed.accountBalance(it.id) })
+    }
+
+    @Test
     fun samplesCoverTodayAndThreePreviousMonthsAcrossCalendarBoundaries() {
         val dates = listOf(
             LocalDate.of(2027, 1, 1),

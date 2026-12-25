@@ -15,8 +15,14 @@ class SampleRepository(today: LocalDate, storeInTiyn: Boolean = false) {
             LocalName("Ayan", "Аян"), LocalName("Dana", "Дана")
         ),
         sample(today, 3, LocalName("Personal", "Личные"), MoneyUnit.USD, LocalName("Me", "Я"))
-    ).map { if (storeInTiyn) it.displayedIn(MoneyUnit.KZT) else it }
+    )
         private set
+
+    val initialUnits = profiles.associate { it.id to it.unit }
+
+    init {
+        if (storeInTiyn) profiles = profiles.map { it.displayedIn(MoneyUnit.KZT) }
+    }
 
     fun update(profile: Profile) {
         val index = profiles.indexOfFirst { it.id == profile.id }

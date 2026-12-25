@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -115,7 +116,10 @@ fun AddTransaction(
     BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
         val split = maxWidth >= 640.dp && maxWidth > maxHeight
         val tiny = !split && maxHeight < 480.dp
-        val compact = maxHeight < 735.dp
+        val compact = maxHeight < 760.dp
+        // Reserve space for both detail rows before expanding the keypad.
+        val reserve = if (compact) 502.dp else 546.dp
+        val keyHeight = ((maxHeight - reserve) / 4).coerceIn(48.dp, 58.dp)
         val form: @Composable (Modifier) -> Unit = { modifier ->
             val content = if (tiny) modifier else modifier.verticalScroll(rememberScrollState())
             Column(content.padding(horizontal = 20.dp)) {
@@ -175,7 +179,7 @@ fun AddTransaction(
             }
         }
         val keypad: @Composable (Modifier) -> Unit = { modifier ->
-            AmountPad(modifier, raw, amount, profile.unit, if (compact) 48.dp else 58.dp,
+            AmountPad(modifier, raw, amount, profile.unit, keyHeight,
                 onEdit = { raw = it }, onSave = submit)
         }
         if (split) {
@@ -290,8 +294,7 @@ private fun CategoryShortcuts(
         else -> favorites
     }
     // A pick from the full list remains visible even if it is outside the quick picks.
-    val visible = if (selected in shortcuts.take(4)) shortcuts.take(4)
-        else (listOf(selected) + shortcuts).distinct().take(4)
+    val visible = if (selected in shortcuts) shortcuts else listOf(selected) + shortcuts
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (simple) {
             Text(stringResource(R.string.add_category), style = MaterialTheme.typography.titleMedium,
@@ -315,22 +318,33 @@ private fun CategoryShortcuts(
             Icon(Icons.Rounded.GridView, stringResource(R.string.add_categories), tint = colors.primary)
         }
     }
-    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        visible.forEach { category ->
-            val active = category == selected
-            Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                    .background(if (active) colors.primaryContainer else colors.background)
-                    .selectable(active, role = Role.RadioButton, onClick = { onSelect(category) })
-                    .padding(vertical = 6.dp, horizontal = 2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                CategoryBadge(category, 32.dp)
-                Spacer(Modifier.height(4.dp))
-                Text(category.label(), style = MaterialTheme.typography.labelMedium,
-                    color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val count = minOf(visible.size, 4)
+        val cell = (maxWidth - 6.dp * (count - 1) - if (visible.size > count) 20.dp else 0.dp) / count
+        val scroll = key(showRecent, options.first()) { rememberScrollState() }
+        Row(Modifier.selectableGroup().horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            visible.forEach { category ->
+                val active = category == selected
+                Column(
+                    Modifier.width(cell).clip(RoundedCornerShape(14.dp))
+                        .background(if (active) colors.primaryContainer else colors.background)
+                        .selectable(active, role = Role.RadioButton, onClick = { onSelect(category) })
+                        .padding(vertical = 6.dp, horizontal = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CategoryBadge(category, 32.dp)
+                    Spacer(Modifier.height(4.dp))
+                    val label = when (category) {
+                        Category.DINING -> stringResource(R.string.add_dining)
+                        Category.FUN -> stringResource(R.string.add_fun)
+                        Category.TRAVEL -> stringResource(R.string.add_travel)
+                        else -> category.label()
+                    }
+                    Fitted(label, MaterialTheme.typography.labelMedium.copy(
+                        color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    ), min = 10)
+                }
             }
         }
     }

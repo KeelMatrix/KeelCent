@@ -28,6 +28,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import io.github.keelmatrix.keelcent.Appearance
 import io.github.keelmatrix.keelcent.KeelViewModel
 import io.github.keelmatrix.keelcent.Language
+import io.github.keelmatrix.keelcent.UiPreferences
+import io.github.keelmatrix.keelcent.BuildConfig
 
 private val Panel.title get() = when (this) {
     Panel.PROFILES -> R.string.profiles
@@ -52,9 +54,7 @@ private val Language.title get() = when (this) {
 }
 
 @Composable
-fun Settings(model: KeelViewModel, open: (Panel) -> Unit) {
-    val profile = model.active
-    val preferences = model.preferences
+fun Settings(profile: Profile, preferences: UiPreferences, open: (Panel) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Text(stringResource(R.string.settings), style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.padding(vertical = 15.dp))
@@ -71,7 +71,7 @@ fun Settings(model: KeelViewModel, open: (Panel) -> Unit) {
         }
         Caption(R.string.sample_data, R.string.sample_explanation)
         Caption(R.string.future, R.string.planned)
-        Text("KeelCent  ·  0.1.0", style = MaterialTheme.typography.labelMedium,
+        Text(stringResource(R.string.app_name) + "  ·  " + BuildConfig.VERSION_NAME, style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
     }
 }

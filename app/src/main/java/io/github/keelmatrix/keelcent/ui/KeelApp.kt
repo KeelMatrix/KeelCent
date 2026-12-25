@@ -108,14 +108,17 @@ fun KeelApp(model: KeelViewModel) {
                                     profile, today, model.preferences.masked,
                                     onMask = { model.prefer(model.preferences.copy(masked = !model.preferences.masked)) },
                                     onPanel = { panel = it }, onEntry = { entryId = it.id },
-                                    onHistory = { navigate(Page.HISTORY) },
+                                    onHistory = {
+                                        state.removeState("HISTORY-${profile.id}")
+                                        navigate(Page.HISTORY)
+                                    },
                                     onFilter = { drill = it }
                                 )
                                 Page.HISTORY -> History(profile, today, HistoryFilter(), { entryId = it.id }, null)
                                 Page.REPORTS -> Reports(profile, today) { month, kind, category, member ->
                                     drill = HistoryFilter(month, kind, category, member)
                                 }
-                                Page.SETTINGS -> Settings(model) { panel = it }
+                                Page.SETTINGS -> Settings(profile, model.preferences) { panel = it }
                             }
                         }
                     }
@@ -137,7 +140,7 @@ fun KeelApp(model: KeelViewModel) {
 }
 
 @Composable
-private fun BottomTabs(current: Page, onTab: (Page) -> Unit, onAdd: () -> Unit) {
+internal fun BottomTabs(current: Page, onTab: (Page) -> Unit, onAdd: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))

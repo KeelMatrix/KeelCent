@@ -1,14 +1,16 @@
 # KeelCent
 
-KeelCent is a native Android app for personal and shared finances. Explore a household budget, add a payment, search by payer and drill into spending reports. The interface supports English and Russian, light and dark themes, and USD and KZT.
+KeelCent is a native Android app for managing finances offline. Set up a profile and wallet, record payments, income and transfers, set monthly category limits, and explore spending by category or payer. The interface supports English and Russian and follows your system theme unless you choose light or dark mode.
 
-## Try the prototype
+## Getting started
 
-Version 0.1.0 runs on Android 10 (API 29) and newer. Build the two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, testing and device installation.
+Version 0.2.0 supports Android 10 (API 29) and newer. Build the two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, tests and installation.
 
-**Use sample data only.** Profiles, accounts, budgets and transactions live in memory. A fresh process restores the examples. Interface preferences stay on the device. Currency conversions use a fixed demonstration rate.
+Choose a currency when creating a profile. Each profile uses one currency, with USD selected initially. Accounts can carry positive or negative balances. The app preserves the original currency of every record. Additional payer names are local labels. No login or network connection is required.
 
-Kotlin, Jetpack Compose and Material 3 power the interface. The prototype uses no backend or Firebase credentials. Real authentication, invitations, durable financial storage and synchronization are planned for later milestones. The initial [Firestore rules](firestore.rules) block all client access.
+**Keep a separate copy of important records.** These development builds store records in their own local databases. Installing an update with the same application ID and signing key preserves the database. Uninstalling or clearing app data can permanently remove it. Cloud sync and manual backups are planned for later milestones.
+
+The app uses Kotlin, Jetpack Compose, Material 3 and Room. See the [ledger design](docs/ledger.md) for storage and calculation rules. Firebase setup is independent of local builds. The initial [Firestore rules](firestore.rules) block client access.
 
 ## License
 

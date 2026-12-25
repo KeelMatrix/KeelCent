@@ -25,6 +25,12 @@ Read `docs/development.md` for the portable toolchain, side-by-side APKs, device
 * `gradle.properties` caps workers and JVM heap. The first build needs access to Google's Maven repository and Maven Central. Use `--offline` only once dependencies are cached.
 * `firebase.json` and `firestore.rules` are separate infrastructure. Do not loosen rules to make a demo work.
 
+## Ledger decisions
+
+Read `docs/ledger.md` before changing the schema, a currency or a financial invariant. Version 0.2.0 uses schema 2. Migration 1 to 2 adds the chronological index. The first database upgrade was exercised on a populated development build. The migration test opens records from the actual committed version 1 schema.
+
+Preserve one currency per profile through Milestone 5. Treat profile default currency and display language independently. Nonzero opening balances, budgets or entries including Trash lock the profile currency. Negative balances are valid. Confirm opening corrections. Require one active account and a local owner. A payer label grants no permissions. Include archived account balances and let restoration retain historical references. Retain Trash until a later approved retention policy.
+
 ## Source map
 
 Start under `app/src/main/java/io/github/keelmatrix/keelcent/`. Unit tests mirror that package in `app/src/test/java/`.
@@ -57,6 +63,8 @@ For file-backed SQLite tests use `./gradlew :app:testDebugUnitTest --tests io.gi
 * Inspect `apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk` and `aapt2 dump badging app/build/outputs/apk/debug/app-debug.apk` locally. Substitute `debug2/app-debug2.apk` for the second build. Verify the intended application IDs, version, SDK levels and distinct launcher labels. Do not publish personal certificate values.
 * Debug-only Compose previews live in `app/src/debug/java/io/github/keelmatrix/keelcent/ui/Previews.kt`. With the Android CLI, render a narrow Russian entry screen using `android --no-metrics preview render :app --fqn=io.github.keelmatrix.keelcent.ui.PreviewsKt.AddLight`. Repeat the flag for `AddDark`, `HomeLight`, `HomeDark`, `HistoryDark`, `ReportsLight`, `BudgetsLight` and `SettingsDark`. Use an output directory outside the checkout. These previews freeze the sample date and skip system bars.
 * Follow the physical installation guide in `docs/development.md`. Select only the authorized serial. Confirm KeelCent is foreground before capturing the screen and filter logcat to its process. Verify add, account-to-account transfer, report drill-down, filtering, language and theme persistence after restart. Never treat a host preview as proof of phone behavior.
+
+For the schema path run `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.storage.MigrationTest`. For the full storage package use `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.storage.*'`. Verify expense parent drill-downs with a child category. Extra previews `AddSingle` and `EditExpense` cover a single-account profile and a transaction edit.
 
 ### Device checks
 

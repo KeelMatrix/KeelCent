@@ -1,16 +1,14 @@
 # KeelCent
 
-KeelCent is a native Android project for personal and shared finances. The planned app will support shared profiles, invitations, transactions, budgets and expense analysis, with offline access and cloud synchronization.
+KeelCent is a native Android app for personal and shared finances. Explore a household budget, add a payment, search by payer and drill into spending reports. The interface supports English and Russian, light and dark themes, and USD and KZT.
 
-The project is in the infrastructure stage. There is no application module or installable APK yet.
+## Try the prototype
 
-## Planned stack
+Version 0.1.0 runs on Android 10 (API 29) and newer. Build the two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, testing and device installation.
 
-Kotlin, Jetpack Compose, Material 3, Firebase Authentication with Google Sign-In and Cloud Firestore.
+**Use sample data only.** Profiles, accounts, budgets and transactions live in memory. A fresh process restores the examples. Interface preferences stay on the device. Currency conversions use a fixed demonstration rate.
 
-## Development
-
-Follow the [Windows setup guide](docs/development.md) to verify the Gradle wrapper, configure a personal Firebase project and prepare physical devices. Use your own debug key and Firebase clients. The initial [Firestore rules](firestore.rules) deny all client access, including signed-in users.
+Kotlin, Jetpack Compose and Material 3 power the interface. The prototype uses no backend or Firebase credentials. Real authentication, invitations, durable financial storage and synchronization are planned for later milestones. The initial [Firestore rules](firestore.rules) block all client access.
 
 ## License
 

@@ -2,7 +2,12 @@
 
 ## Scope and safety
 
-This repository contains a Kotlin Android app and a separate deny-all Firestore configuration. Milestone 2 is an offline UI prototype. Keep financial data in memory. Do not introduce authentication, cloud access, production resources, monitoring, billing, CI/CD or persistent financial records. Never deploy or change cloud resources as part of an app build. Treat user instructions for the current milestone as authoritative.
+Milestone 3 covers the offline financial engine and durable local records. Milestone 2 is approved. Obtain the owner's approval for the architecture and data model before implementing the database. Preserve the Indigo interface, both languages, themes and side-by-side variants. Never change cloud infrastructure, deploy rules or add authentication, synchronization, production resources, monitoring, billing or CI/CD in this milestone.
+
+* Fresh installs start without financial records. Keep sample ledgers in tests and development previews only. Preserve user interface preferences through upgrades. Never turn prototype examples into user records.
+* Preserve amounts in their original currency with exact fractional precision. Remove the fixed conversion and universal storage currency. No invented exchange rates. Keep transfers atomic, within one profile, and out of income and spending.
+* Preserve history through archival and recoverable transaction deletion. Treat changes to referenced records carefully. Never use destructive migration, clear application data or uninstall to make a test pass. Document schema versions, migrations and verified test commands as implementation progresses.
+* Keep authentication and reconciliation for Milestone 4, sharing and permissions for 5, currency exchange and advanced budgeting for 6, enhanced analytics for 7, exports and backups for 8, hardening for 9 and production distribution for 10. Distinguish scheduled features from defects and actual limitations. Wait for explicit approval before Milestone 4.
 
 * Start with the relevant files below. Avoid broad scans, sibling repositories, repeated equivalent commands and unrelated edits. Limit routine repository state checks to four commands. Use RTK where helpful, especially for noisy output, and bound fallback logs to relevant errors.
 * Use the installed Caveman skills when relevant for concise communication, review, commits and summaries. Never compress instructions, source or project configuration. Keep public docs platform-neutral. Present user-facing commands as one-liners.
@@ -22,15 +27,15 @@ Read `docs/development.md` for the portable toolchain, side-by-side APKs, device
 
 Start under `app/src/main/java/io/github/keelmatrix/keelcent/`. Unit tests mirror that package in `app/src/test/java/`.
 
-* `data/Ledger.kt` defines positive minor-unit entries, reference checks, ordering, account balances and the fixed demo conversion. Transfers require distinct accounts and affect neither income nor spending. Aggregate displayed entries so the rows reconcile with totals.
-* `data/SampleRepository.kt` seeds three profiles relative to the supplied local date, including three completed months. Each update validates the profile and replaces an immutable snapshot.
+* `data/Ledger.kt` defines positive minor-unit entries, reference checks, ordering and account balances. Transfers require distinct accounts. The existing demo conversion and sequential IDs are prototype code to replace.
+* `data/SampleRepository.kt` currently seeds the prototype. Move its fixtures out of the runtime data path during the persistence work.
 * `data/HistoryFilter.kt` provides shared date, type, category, member and text search. Apply the same filters for chart drill-downs and History.
-* `MainActivity.kt` owns edge-to-edge bars and the selected locale. `KeelViewModel.kt` owns session updates, reactive profile snapshots and device-only interface preferences. At the sample rate, one US cent equals 500 tiyn. Store the UI session in tiyn and convert individual amounts before summing them for display. Never write a rounded display profile back to the repository.
+* `MainActivity.kt` owns edge-to-edge bars and the selected locale. `KeelViewModel.kt` currently owns session updates, profile snapshots and interface preferences. Keep financial calculations independent of Compose and separate financial records from device preferences. Handle loading, empty, ready and failure states explicitly.
 * `ui/Design.kt` contains Indigo colors, typography, category icons, avatars and locale-aware formatters. `ui/KeelApp.kt` owns tab state, modal routes, back behavior and filtered History navigation. Keep destination data scoped to the active profile. `ui/Home.kt` shows account totals, monthly flows, budgets, recent activity and members.
 * Set the locale in `MainActivity.attachBaseContext` so separate dialog and popup windows inherit it. Recreate the activity on a language change while retaining the ViewModel. Check a profile picker and the date dialog in the chosen language when the device language differs.
 * `ui/History.kt` groups and filters. Allow filters to wrap so drill-down categories stay visible. `ui/Transactions.kt` renders shared rows and transaction details. `ui/AddTransaction.kt` contains the keypad, type controls, favorite and recent shortcuts, account chooser, date and note editors. A draft has ID zero until the ViewModel assigns a unique ID.
 * `ui/Reports.kt` computes period summaries and renders the ring, member/category breakdowns and comparison bars. The ring selects a segment. Its center and the matching rows drill into History. `ui/Budgets.kt` owns monthly limits and decimal parsing. Zero disables a category limit. Spending with no limit still counts toward overall spend.
-* `ui/Settings.kt` manages profiles, accounts, favorite categories, display currency, language and appearance. Profiles, accounts, limits and entries reset with the process. No sample notes or names belong in preferences.
+* `ui/Settings.kt` manages profiles, accounts, favorite categories, currency, language and appearance. A preference change must never reinterpret historical amounts. No financial notes or names belong in preferences.
 * Under `app/src/main/res`, keep the matching English `values` and Russian `values-ru` XML files synchronized. Separate files cover history, reports, budgets and entry. The debug2 launcher label override lives in `app/src/debug2/res/values`. Never stage an entire variant directory, which may contain a personal Firebase configuration.
 
 ## Checks
@@ -52,6 +57,6 @@ For entry parsing, keyboard boundaries and money formatting use `./gradlew :app:
 
 Use the `SERIAL` and active `USER_ID` from the development guide. Launch the second app with `adb -s SERIAL shell am start --user USER_ID -W -n io.github.keelmatrix.keelcent.debug2/io.github.keelmatrix.keelcent.MainActivity`. Substitute `.debug` for the first app. Get the running process with `adb -s SERIAL shell pidof -s io.github.keelmatrix.keelcent.debug2`, then use that number in `adb -s SERIAL logcat -d --pid=PID`. Refresh the process ID after a restart. Avoid unrelated logs and never clear device logs.
 
-On a fresh household, add a small grocery expense. Check that the balance and remaining budget drop by that amount and that History, Reports and the category agree. Drill into Groceries and verify the selected category is visible with the month and type. Switch to the Almaty profile, then confirm a transfer leaves aggregate balance and spending unchanged. Check language switching in both directions, including modal sheets. Record gaps honestly.
+Use an isolated test profile and synthetic records on the authorized device. Verify empty setup, expenses, income, transfers between two accounts, editing, duplication, deletion, restoration, archival and budget totals. Check matching filters and sums across Home, History, Reports and budgets. Confirm profile isolation and that language switching includes modal sheets. Verify committed records after process termination, relaunch and an in-place update signed with the same key. Use a populated database before the update. A first install over the prototype alone cannot prove database retention. Record what was actually tested.
 
 Keep this file current with the source map, interaction contracts and verified commands as the project evolves.

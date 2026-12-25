@@ -24,7 +24,7 @@ Milestone 1 contains only the root build. The command above checks the wrapper a
 
 ## Create an independent Firebase project
 
-1. Install the [official CLI](https://firebase.google.com/docs/cli) with `npm install --global firebase-tools`. Run `npx -y firebase-tools@latest login`, decline Gemini and usage reporting, and select your own Google account. Review the [Firebase terms](https://console.firebase.google.com/?forceCheckTos=true). Confirm the account with `npx -y firebase-tools@latest login:list`.
+1. Install the [official CLI](https://firebase.google.com/docs/cli) with `npm install --global firebase-tools`. Run `npx -y firebase-tools@latest login`, decline Gemini and usage reporting, and select your own Google account. Confirm the account with `npx -y firebase-tools@latest login:list`. Open the [Firebase terms](https://console.firebase.google.com/?forceCheckTos=true) with that account. If Google requires [two-step verification](https://cloud.google.com/docs/authentication/mfa-requirement), complete it first, then return to review the terms.
 2. Choose a globally unique project ID. Set it once with `$project = 'replace-with-your-unique-id'`. Keep the project on Spark without a billing account. Leave Analytics, Crashlytics and optional data collection off.
 3. Run these commands in order, stopping on errors. The alias is saved in the ignored `.firebaserc`. If the Cloud project was created but Firebase attachment failed, resolve the [account or permission issue](https://firebase.google.com/docs/projects/use-firebase-with-existing-cloud-project) and use `npx -y firebase-tools@latest projects:addfirebase $project` before setting the alias.
 
@@ -36,6 +36,8 @@ npx -y firebase-tools@latest use $project --alias default
 If you use Codex, the optional [official Firebase plugin](https://firebase.google.com/docs/ai-assistance/mcp-server) includes the MCP server. Run `codex plugin marketplace add firebase/agent-skills` and then `codex plugin add firebase@firebase`. Restart Codex and open the repository root containing `firebase.json`. Verify the active account and project before performing cloud operations.
 
 ### Firestore
+
+Select your new project in the [Cloud Firestore API library](https://console.cloud.google.com/apis/library/firestore.googleapis.com). If the API is disabled, choose **Enable**. Allow a few minutes for the change to take effect. If creation returns `403 SERVICE_DISABLED`, check the selected project and API status before retrying.
 
 Create only the default Standard database in Native mode. The [location](https://firebase.google.com/docs/firestore/locations) is permanent. Confirm Frankfurt (`europe-west3`) before creation. Deploy these rules only to your fresh development database. They block every mobile and web client read and write. Privileged server access uses IAM.
 

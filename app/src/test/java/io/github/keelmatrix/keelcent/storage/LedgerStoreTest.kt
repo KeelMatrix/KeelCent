@@ -1,0 +1,233 @@
+package io.github.keelmatrix.keelcent.storage
+
+import androidx.room.withTransaction
+import io.github.keelmatrix.keelcent.data.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.UUID
+
+/** Real file-backed SQLite, separate from the application's database in every test. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class LedgerStoreTest {
+    // Robolectric already gives each test a private data directory.
+    private val file = "test.db"
+    private lateinit var db: KeelDatabase
+    private lateinit var store: LedgerRepository
+
+    @Before
+    fun open() {
+        db = KeelDatabase.open(RuntimeEnvironment.getApplication(), file)
+        store = LedgerStore(db)
+    }
+
+    @After
+    fun close() {
+        db.close()
+        RuntimeEnvironment.getApplication().deleteDatabase(file)
+    }
+
+    private fun reopen() {
+        db.close()
+        open()
+    }
+
+    private suspend fun read(id: String) = store.profiles.first().single { it.id == id }
+
+    private suspend fun Profile.applyAndRead(change: Change): Profile {
+        store.change(this, change)
+        return read(id)
+    }
+
+    private fun Profile.expense() = Entry(
+        id = "", kind = Kind.EXPENSE, amount = 1_025, category = categories.first { it.kind == Kind.EXPENSE },
+        accountId = accounts.first().id, toAccountId = null, memberId = members.first { it.owner }.id,
+        date = LocalDate.of(2026, 3, 31), note = LocalName("Зелёный базар"),
+        time = LocalTime.of(23, 45, 12, 456), zone = "Asia/Almaty"
+    )
+
+    @Test
+    fun editsDeletionAndRestoreSurviveReopenWithOriginalCurrencyAndTime() = runBlocking(Dispatchers.IO) {
+        assertTrue(store.profiles.first().isEmpty())
+        val id = store.create("Household", MoneyUnit.KWD, "Cash", 10_500)
+        var p = read(id).applyAndRead(Change.Payer(null, "Dana"))
+        val draft = p.expense().copy(memberId = p.members.single { !it.owner }.id)
+        p = p.applyAndRead(Change.Save(draft))
+        val original = p.entries.single()
+        assertEquals(draft.copy(id = original.id, revision = 1), original)
+        assertEquals(9_475L, p.balance)
+        val actor = db.ledger().actor()
+        val row = db.ledger().entries(id).single()
+        assertEquals("KWD", row.currency)
+        assertNotNull(actor)
+        assertEquals(actor, row.audit.createdBy)
+        assertEquals(draft.memberId, row.payerId)
+        assertNotEquals(actor, row.payerId)
+
+        val edited = original.copy(amount = 2_001, note = LocalName("Receipt"))
+        p = p.applyAndRead(Change.Save(edited))
+        assertEquals(edited.copy(revision = 2), p.entries.single())
+        assertEquals(8_499L, p.balance)
+        p = p.applyAndRead(Change.Trash(p.entries.single(), deleted = true))
+        reopen()
+        assertEquals(actor, db.ledger().actor())
+        assertEquals(p, read(id))
+        assertTrue(p.entries.isEmpty())
+        assertEquals(10_500L, p.balance)
+        assertNotNull(db.ledger().entries(id).single().audit.deletedAt)
+        assertTrue(runCatching { store.change(p, Change.Currency(MoneyUnit.JPY)) }.isFailure)
+
+        p = p.applyAndRead(Change.Trash(p.trash.single(), deleted = false))
+        reopen()
+        assertEquals(p, read(id))
+        assertEquals(edited.copy(revision = 4), p.entries.single())
+        assertTrue(p.trash.isEmpty())
+        assertEquals(8_499L, p.balance)
+        val restored = db.ledger().entries(id).single()
+        assertEquals(row.audit.createdAt, restored.audit.createdAt)
+        assertNull(restored.audit.deletedAt)
+    }
+
+    @Test
+    fun transferAndArchivedReferencesRemainBalancedAfterRestore() = runBlocking(Dispatchers.IO) {
+        val id = store.create("Travel", MoneyUnit.JPY, "Card", 8000)
+        var p = read(id).applyAndRead(Change.Wallet(null, "Cash", -250))
+        val source = p.accounts.first().id
+        val target = p.accounts.last().id
+        p = p.applyAndRead(Change.Save(p.expense().copy(
+            kind = Kind.TRANSFER, category = Category.TRANSFER, amount = 500, toAccountId = target
+        )))
+        assertNull(db.ledger().entries(id).single().categoryId)
+        p = p.applyAndRead(Change.Trash(p.entries.single(), deleted = true))
+        assertEquals(8000L, p.accountBalance(source))
+        assertEquals(-250L, p.accountBalance(target))
+        p = p.applyAndRead(Change.ArchiveWallet(source, archived = true))
+        p = p.applyAndRead(Change.Trash(p.trash.single(), deleted = false))
+        reopen()
+        assertEquals(p, read(id))
+        assertEquals(target, p.activeAccounts.single().id)
+        assertEquals(7500L, p.accountBalance(source))
+        assertEquals(250L, p.accountBalance(target))
+        assertEquals(7750L, p.balance)
+        assertEquals(0L, p.entries.total(Kind.INCOME))
+        assertEquals(0L, p.entries.total(Kind.EXPENSE))
+        val duplicate = p.entries.single().copy(id = "", revision = 0)
+        assertTrue(runCatching { store.change(p, Change.Save(duplicate)) }.isFailure)
+        assertEquals(p, read(id))
+    }
+
+    @Test
+    fun categoryBudgetFavoritesAndRecoverableProfilePersist() = runBlocking(Dispatchers.IO) {
+        val id = store.create("Home", MoneyUnit.USD, "Bank", 0)
+        var p = read(id)
+        val root = p.favorites.first { it.kind == Kind.EXPENSE }
+        val child = root.copy(id = "", name = LocalName("Bakery"), parentId = root.id)
+        p = p.applyAndRead(Change.Group(child))
+        val saved = p.categories.single { it.parentId == root.id }
+        p = p.applyAndRead(Change.Save(p.expense().copy(category = saved)))
+        p = p.applyAndRead(Change.Budget(root, 20_000))
+        p = p.applyAndRead(Change.Favorite(root))
+        p = p.applyAndRead(Change.Group(saved.copy(archived = true)))
+        p = p.applyAndRead(Change.Delete(true))
+        reopen()
+        assertEquals(p, read(id))
+        assertTrue(p.deleted)
+        assertTrue(runCatching { store.change(p, Change.Rename("Hidden")) }.isFailure)
+        p = p.applyAndRead(Change.Delete(false))
+        assertEquals(20_000L, p.budgets[root])
+        assertFalse(root in p.favorites)
+        assertTrue(p.entries.single().category.archived)
+        assertEquals(root, p.root(p.entries.single().category))
+        p = p.applyAndRead(Change.Budget(root, 0))
+        assertNotNull(db.ledger().budgets(id).single().audit.deletedAt)
+        p = p.applyAndRead(Change.Budget(root, 12_000))
+        p = p.applyAndRead(Change.Favorite(root))
+        reopen()
+        assertEquals(p, read(id))
+        assertEquals(12_000L, p.budgets[root])
+        assertTrue(root in p.favorites)
+        assertNull(db.ledger().budgets(id).single().audit.deletedAt)
+    }
+
+    @Test
+    fun crossProfileReferencesFailAtBothRepositoryAndDatabaseBoundaries() = runBlocking(Dispatchers.IO) {
+        val first = store.create("A", MoneyUnit.USD, "Bank", 500)
+        val other = read(store.create("B", MoneyUnit.USD, "Bank", 100))
+        val initial = read(first)
+        val a = initial.applyAndRead(Change.Save(initial.expense()))
+        val foreignAccount = other.accounts.single().id
+        val foreignMember = other.members.single().id
+        val foreignCategory = other.expense().category
+        for (invalid in listOf(
+            a.expense().copy(accountId = foreignAccount),
+            a.expense().copy(memberId = foreignMember),
+            a.expense().copy(category = foreignCategory),
+            a.expense().copy(amount = 0)
+        )) {
+            assertTrue(runCatching { store.change(a, Change.Save(invalid)) }.isFailure)
+        }
+
+        // Bypass domain validation. Even the earlier profile write must roll back on each FK failure.
+        val dao = db.ledger()
+        val profileRow = dao.profiles().single { it.id == first }
+        val row = dao.entries(first).single()
+        for (invalid in listOf(
+            row.copy(accountId = foreignAccount),
+            row.copy(toAccountId = foreignAccount, kind = Kind.TRANSFER.name, categoryId = null),
+            row.copy(payerId = foreignMember),
+            row.copy(categoryId = foreignCategory.id)
+        )) {
+            val failure = runCatching {
+                db.withTransaction {
+                    dao.putProfile(profileRow.copy(name = "Do not persist"))
+                    dao.putEntry(invalid.copy(id = UUID.randomUUID().toString()))
+                }
+            }.exceptionOrNull()
+            assertTrue("Expected foreign key error, got $failure", generateSequence(failure) { it.cause }
+                .any { it.message.orEmpty().contains("foreign key", ignoreCase = true) })
+            assertEquals(profileRow, dao.profiles().single { it.id == first })
+        }
+        reopen()
+        assertEquals(a, read(first))
+        assertEquals(other, read(other.id))
+    }
+
+    @Test
+    fun staleWriterRejectedAndObserverUpdated() = runBlocking(Dispatchers.IO) {
+        val p = read(store.create("Original", MoneyUnit.USD, "Cash", 0))
+        val ready = CompletableDeferred<Unit>()
+        val snapshots = async {
+            store.profiles.onEach { ready.complete(Unit) }.take(2).toList()
+        }
+        withTimeout(10_000) { ready.await() }
+        val start = CompletableDeferred<Unit>()
+        val writers = listOf("First", "Second").map { name ->
+            async {
+                start.await()
+                runCatching { store.change(p, Change.Rename(name)) }
+            }
+        }
+        start.complete(Unit)
+        val results = writers.awaitAll()
+        assertEquals(1, results.count { it.isSuccess })
+        val rejected = results.single { it.isFailure }.exceptionOrNull()
+        assertTrue(rejected is IllegalStateException || rejected is IllegalArgumentException)
+        val after = read(p.id)
+        assertEquals(p.revision + 1, after.revision)
+        assertTrue(after.name.en in listOf("First", "Second"))
+        assertEquals(listOf(listOf(p), listOf(after)), withTimeout(10_000) { snapshots.await() })
+    }
+}

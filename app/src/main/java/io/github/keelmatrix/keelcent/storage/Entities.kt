@@ -81,7 +81,8 @@ data class CategoryRow(
     Index("profileId", "accountId"),
     Index("profileId", "toAccountId"),
     Index("profileId", "payerId"),
-    Index("profileId", "categoryId")
+    Index("profileId", "categoryId"),
+    Index("profileId", "localDay", "nanoOfDay", "id", name = "entries_chronology")
 ])
 data class EntryRow(
     @PrimaryKey val id: String, val profileId: String,

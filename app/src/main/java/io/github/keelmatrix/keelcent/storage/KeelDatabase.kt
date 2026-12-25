@@ -2,11 +2,13 @@ package io.github.keelmatrix.keelcent.storage
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [IdentityRow::class, ActorRow::class, ProfileRow::class, MemberRow::class,
         AccountRow::class, CategoryRow::class, EntryRow::class, BudgetRow::class, FavoriteRow::class],
-    version = 1, exportSchema = true
+    version = 2, exportSchema = true
 )
 abstract class KeelDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
@@ -15,7 +17,15 @@ abstract class KeelDatabase : RoomDatabase() {
         @Volatile private var instance: KeelDatabase? = null
 
         fun open(context: Context, name: String): KeelDatabase =
-            Room.databaseBuilder(context.applicationContext, KeelDatabase::class.java, name).build()
+            Room.databaseBuilder(context.applicationContext, KeelDatabase::class.java, name)
+                .addMigrations(chronologyIndex)
+                .build()
+
+        private val chronologyIndex = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX entries_chronology ON entries(profileId, localDay, nanoOfDay, id)")
+            }
+        }
 
         fun instance(context: Context): KeelDatabase = instance ?: synchronized(this) {
             instance ?: open(context, "keelcent.db").also { instance = it }

@@ -1,0 +1,121 @@
+package io.github.keelmatrix.keelcent.data
+
+import java.time.ZoneId
+import kotlin.math.abs
+
+object Finance {
+    fun create(name: String, unit: MoneyUnit, account: String, opening: Long): Profile {
+        fun starter(icon: Symbol, en: String, ru: String, kind: Kind = Kind.EXPENSE) =
+            Category(newId(), kind, LocalName(en, ru), icon, icon)
+        val categories = listOf(
+            starter(Symbol.GROCERIES, "Groceries", "Продукты"),
+            starter(Symbol.DINING, "Dining out", "Кафе и рестораны"),
+            starter(Symbol.TRANSPORT, "Transport", "Транспорт"),
+            starter(Symbol.HOME, "Housing", "Жильё"),
+            starter(Symbol.SHOPPING, "Shopping", "Покупки"),
+            starter(Symbol.HEALTH, "Health", "Здоровье"),
+            starter(Symbol.FUN, "Entertainment", "Развлечения"),
+            starter(Symbol.TRAVEL, "Travel", "Путешествия"),
+            starter(Symbol.SALARY, "Salary", "Зарплата", Kind.INCOME),
+            starter(Symbol.OTHER_INCOME, "Other income", "Прочие доходы", Kind.INCOME)
+        )
+        return validate(Profile(newId(), LocalName(name.trim()), unit,
+            listOf(Account(newId(), LocalName(account.trim()), opening)),
+            listOf(Member(newId(), LocalName("Me", "Я"), owner = true)),
+            emptyMap(), emptyList(), categories, categories.take(5) + categories[8]))
+    }
+
+    private fun names(names: List<LocalName>) {
+        val used = mutableSetOf<String>()
+        for (name in names) for (value in setOf(name.en.lowercase(), name.ru.lowercase())) {
+            require(value.isNotBlank() && value == value.trim() && value.length <= 36 && used.add(value))
+        }
+    }
+
+    fun validate(profile: Profile): Profile = profile.apply {
+        require(id.isNotBlank() && revision > 0)
+        names(listOf(name))
+        names(accounts.map { it.name })
+        names(members.map { it.name })
+        require(activeAccounts.isNotEmpty() && activeMembers.count { it.owner } == 1)
+        val wallets = accounts.map { it.id }.toSet()
+        val people = members.map { it.id }.toSet()
+        val groups = categories.associateBy { it.id }
+        require(wallets.size == accounts.size && people.size == members.size && groups.size == categories.size)
+        require(wallets.none(String::isBlank) && people.none(String::isBlank) && groups.keys.none(String::isBlank))
+        categories.groupBy { it.kind to it.parentId }.values.forEach { names(it.map(Category::name)) }
+        categories.forEach { c ->
+            require(c.kind != Kind.TRANSFER && c.id != Category.TRANSFER.id)
+            c.parentId?.let { parent ->
+                val top = requireNotNull(groups[parent])
+                require(top.parentId == null && c.kind == top.kind)
+            }
+        }
+        require(activeCategories.any { it.kind == Kind.EXPENSE } && activeCategories.any { it.kind == Kind.INCOME })
+        require(favorites.distinct().size == favorites.size && favorites.all { groups[it.id] == it })
+        var limits = 0L
+        budgets.forEach { (c, amount) ->
+            require(c.kind == Kind.EXPENSE && c.parentId == null && !c.archived && groups[c.id] == c)
+            require(amount in 1..unit.maximum)
+            limits = Math.addExact(limits, amount)
+        }
+        // A conservative bound ensures every account, filtered subset and chart total fits a Long.
+        var gross = 0L
+        accounts.forEach {
+            require(it.opening in -unit.maximum..unit.maximum)
+            gross = Math.addExact(gross, abs(it.opening))
+        }
+        val ids = HashSet<String>()
+        for (item in entries.asSequence() + trash.asSequence()) {
+            require(item.id.isNotBlank() && ids.add(item.id) && item.revision > 0)
+            require(item.amount in 1..unit.maximum && item.memberId in people && item.accountId in wallets)
+            require(item.note.en.length <= 500 && item.note.ru == item.note.en)
+            require(item.date.year in 1900..9999)
+            ZoneId.of(item.zone)
+            if (item.kind == Kind.TRANSFER) {
+                require(item.category == Category.TRANSFER && item.toAccountId != null)
+                require(item.toAccountId != item.accountId && item.toAccountId in wallets)
+            } else {
+                require(item.category == groups[item.category.id] && item.category.kind == item.kind)
+                require(item.toAccountId == null)
+            }
+            gross = Math.addExact(gross, item.amount)
+        }
+    }
+
+    fun save(p: Profile, draft: Entry): Profile {
+        val old = if (draft.id.isEmpty()) null else requireNotNull(p.entries.find { it.id == draft.id })
+        require(draft.revision == (old?.revision ?: 0L))
+        require(draft.accountId == old?.accountId || p.activeAccounts.any { it.id == draft.accountId })
+        require(draft.toAccountId == null || draft.toAccountId == old?.toAccountId ||
+            p.activeAccounts.any { it.id == draft.toAccountId })
+        require(draft.memberId == old?.memberId || p.activeMembers.any { it.id == draft.memberId })
+        require(draft.category == old?.category || draft.category == Category.TRANSFER ||
+            draft.category in p.activeCategories)
+        val saved = draft.copy(id = old?.id ?: newId(), revision = Math.incrementExact(draft.revision))
+        return validate(p.copy(entries = (p.entries.filterNot { it.id == saved.id } + saved).sortedWith(newestFirst)))
+    }
+
+    fun trash(p: Profile, entry: Entry, deleted: Boolean): Profile {
+        require(entry in if (deleted) p.entries else p.trash)
+        val changed = entry.copy(revision = Math.incrementExact(entry.revision))
+        return validate(if (deleted) p.copy(entries = p.entries - entry, trash = listOf(changed) + p.trash)
+            else p.copy(entries = (p.entries + changed).sortedWith(newestFirst), trash = p.trash - entry))
+    }
+
+    fun category(p: Profile, value: Category): Profile {
+        val old = p.categories.find { it.id == value.id }
+        if (old == null) require(value.id.isEmpty())
+        else require(value.parentId == old.parentId && value.kind == old.kind)
+        if (value.parentId != null && !value.archived) require(p.activeCategories.any { it.id == value.parentId })
+        val c = if (old == null) value.copy(id = newId()) else value
+        fun update(it: Category) = if (it.id == c.id) c else it
+        fun entry(it: Entry) = it.copy(category = update(it.category))
+        return validate(p.copy(
+            categories = if (old == null) p.categories + c else p.categories.map(::update),
+            budgets = p.budgets.mapKeys { update(it.key) },
+            favorites = p.favorites.map(::update),
+            entries = p.entries.map(::entry), trash = p.trash.map(::entry)
+        ))
+    }
+}

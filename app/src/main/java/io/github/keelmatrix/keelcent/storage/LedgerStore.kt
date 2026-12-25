@@ -1,0 +1,173 @@
+package io.github.keelmatrix.keelcent.storage
+
+import androidx.room.withTransaction
+import io.github.keelmatrix.keelcent.data.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
+import java.time.LocalDate
+import java.time.LocalTime
+
+/** The database is authoritative. Every write advances the profile revision in the same transaction. */
+class LedgerStore(private val db: KeelDatabase) : LedgerRepository {
+    private val dao = db.ledger()
+
+    override val profiles: Flow<List<Profile>> = flow {
+        var previous = emptyMap<String, Profile>()
+        db.invalidationTracker.createFlow("profiles").collect {
+            val next = db.withTransaction {
+                dao.profiles().map { row ->
+                    previous[row.id]?.takeIf { it.revision == row.audit.revision }
+                        ?: dao.read(row).domain()
+                }
+            }
+            previous = next.associateBy { it.id }
+            emit(next)
+        }
+    }.distinctUntilChanged()
+
+    private suspend fun actor(): String = dao.actor() ?: newId().also { id ->
+        val now = System.currentTimeMillis()
+        dao.insertIdentity(IdentityRow(id, null, Audit(now, id, now, id, 1)))
+        dao.insertActor(ActorRow(identityId = id))
+    }
+
+    override suspend fun create(name: String, unit: MoneyUnit, account: String, opening: Long): String =
+        db.withTransaction {
+            val profile = Finance.create(name, unit, account, opening)
+            require(dao.profiles().none { it.name.equals(profile.name.en, true) })
+            Writer(dao, actor()).persist(null, profile)
+            profile.id
+        }
+
+    override suspend fun change(expected: Profile, change: Change) {
+        db.withTransaction {
+            val rows = dao.profiles()
+            val row = rows.single { it.id == expected.id }
+            check(row.audit.revision == expected.revision) { "Stale profile revision" }
+            val persisted = dao.read(row)
+            val next = persisted.domain().applyChange(change)
+            require(rows.none { it.id != next.id && it.name.equals(next.name.en, true) })
+            Writer(dao, actor()).persist(persisted, next)
+        }
+    }
+}
+
+private suspend fun LedgerDao.read(row: ProfileRow) = Snapshot(
+    row, accounts(row.id), members(row.id), categories(row.id), entries(row.id), budgets(row.id), favorites(row.id)
+)
+
+private class Snapshot(
+    val row: ProfileRow, val accounts: List<AccountRow>, val members: List<MemberRow>,
+    val categories: List<CategoryRow>, val entries: List<EntryRow>, val budgets: List<BudgetRow>,
+    val favorites: List<FavoriteRow>
+) {
+    fun domain(): Profile {
+        val groups = categories.associate { c ->
+            c.id to Category(c.id, Kind.valueOf(c.kind), LocalName(c.name, c.nameRu),
+                Symbol.valueOf(c.icon), Symbol.valueOf(c.tint), c.parentId, c.archivedAt != null)
+        }
+        fun entry(e: EntryRow): Entry {
+            check(e.currency == row.currency)
+            return Entry(e.id, Kind.valueOf(e.kind), e.amount,
+                e.categoryId?.let(groups::getValue) ?: Category.TRANSFER,
+                e.accountId, e.toAccountId, e.payerId, LocalDate.ofEpochDay(e.localDay),
+                LocalName(e.note), LocalTime.ofNanoOfDay(e.nanoOfDay), e.zone, e.audit.revision)
+        }
+        val (active, deleted) = entries.partition { it.audit.deletedAt == null }
+        return Finance.validate(Profile(
+            row.id, LocalName(row.name), MoneyUnit.valueOf(row.currency),
+            accounts.map {
+                check(it.currency == row.currency)
+                Account(it.id, LocalName(it.name), it.opening, it.archivedAt != null)
+            },
+            members.map { Member(it.id, LocalName(it.name, it.nameRu), it.archivedAt != null, it.identityId == row.ownerId) },
+            budgets.filter { it.audit.deletedAt == null }.associate {
+                check(it.currency == row.currency)
+                groups.getValue(it.categoryId) to it.amount
+            },
+            active.map(::entry), groups.values.toList(),
+            favorites.filter { it.audit.deletedAt == null }.map { groups.getValue(it.categoryId) },
+            deleted.sortedByDescending { it.audit.deletedAt }.map(::entry),
+            row.audit.revision, row.audit.deletedAt != null
+        ))
+    }
+}
+
+private class Writer(private val dao: LedgerDao, private val actor: String) {
+    private val now = System.currentTimeMillis()
+    private fun stamp(value: Boolean, previous: Long?) = if (value) previous ?: now else null
+
+    private fun audit(old: Audit?, deleted: Boolean = false) = Audit(
+        old?.createdAt ?: now, old?.createdBy ?: actor, now, actor,
+        Math.incrementExact(old?.revision ?: 0L), stamp(deleted, old?.deletedAt)
+    )
+
+    // Compare the proposed row before updating its audit columns. Unchanged children keep their revision.
+    private suspend fun <T> save(
+        old: T?, meta: Audit?, write: suspend (T) -> Unit, deleted: Boolean = false,
+        row: (Audit) -> T
+    ) {
+        if (meta != null && (meta.deletedAt != null) == deleted && row(meta) == old) return
+        write(row(audit(meta, deleted)))
+    }
+
+    suspend fun persist(previous: Snapshot?, p: Profile) {
+        val owner = previous?.row?.ownerId ?: actor
+        val currency = p.unit.name
+        dao.putProfile(ProfileRow(p.id, p.name.en, currency, owner, audit(previous?.row?.audit, p.deleted)))
+        val accounts = previous?.accounts.orEmpty().associateBy { it.id }
+        for (a in p.accounts) {
+            val old = accounts[a.id]
+            save(old, old?.audit, dao::putAccount) {
+                AccountRow(a.id, p.id, a.name.en, a.opening, currency, stamp(a.archived, old?.archivedAt), it)
+            }
+        }
+        val members = previous?.members.orEmpty().associateBy { it.id }
+        for (m in p.members) {
+            val old = members[m.id]
+            save(old, old?.audit, dao::putMember) {
+                MemberRow(m.id, p.id, m.name.en, m.name.ru, if (m.owner) owner else old?.identityId,
+                    stamp(m.archived, old?.archivedAt), it)
+            }
+        }
+        val categories = previous?.categories.orEmpty().associateBy { it.id }
+        for (c in p.categories.sortedBy { it.parentId != null }) {
+            val old = categories[c.id]
+            save(old, old?.audit, dao::putCategory) {
+                CategoryRow(c.id, p.id, c.name.en, c.name.ru, c.kind.name, c.parentId, c.icon.name,
+                    c.tint.name, stamp(c.archived, old?.archivedAt), it)
+            }
+        }
+        val entries = previous?.entries.orEmpty().associateBy { it.id }
+        for ((deleted, list) in listOf(false to p.entries, true to p.trash)) {
+            for (e in list) {
+                val old = entries[e.id]
+                if (old?.audit?.revision == e.revision) continue
+                check((old?.audit?.revision ?: 0L) + 1 == e.revision)
+                dao.putEntry(EntryRow(e.id, p.id, e.kind.name, e.amount, currency,
+                    e.category.id.takeUnless { e.kind == Kind.TRANSFER }, e.accountId, e.toAccountId, e.memberId,
+                    e.date.toEpochDay(), e.time.toNanoOfDay(), e.zone, e.note.en, audit(old?.audit, deleted)))
+            }
+        }
+        val budgets = previous?.budgets.orEmpty().associateBy { it.categoryId }
+        val favorites = previous?.favorites.orEmpty().associateBy { it.categoryId }
+        val positions = p.favorites.mapIndexed { i, c -> c.id to i }.toMap()
+        for (c in p.categories) {
+            val budget = budgets[c.id]
+            val limit = p.budgets[c]
+            if (limit != null || budget != null && budget.audit.deletedAt == null) {
+                save(budget, budget?.audit, dao::putBudget, limit == null) {
+                    BudgetRow(budget?.id ?: newId(), p.id, c.id, limit ?: requireNotNull(budget).amount, currency, it)
+                }
+            }
+            val star = favorites[c.id]
+            val index = positions[c.id]
+            if (index != null || star != null && star.audit.deletedAt == null) {
+                save(star, star?.audit, dao::putFavorite, index == null) {
+                    FavoriteRow(star?.id ?: newId(), p.id, c.id, index ?: requireNotNull(star).position, it)
+                }
+            }
+        }
+    }
+}

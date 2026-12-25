@@ -29,24 +29,27 @@ Read `docs/development.md` for the portable toolchain, side-by-side APKs, device
 
 Start under `app/src/main/java/io/github/keelmatrix/keelcent/`. Unit tests mirror that package in `app/src/test/java/`.
 
-* `data/Ledger.kt` defines positive minor-unit entries, reference checks, ordering and account balances. Transfers require distinct accounts. The existing demo conversion and sequential IDs are prototype code to replace.
-* `data/SampleRepository.kt` currently seeds the prototype. Move its fixtures out of the runtime data path during the persistence work.
+* `data/Ledger.kt` defines profile snapshots, checked totals, UUID keys, transaction times, accounts and currency scales. `data/Finance.kt` supplies editable bilingual starter categories and validates references, amounts, transaction edits and restorations. `data/LedgerRepository.kt` defines the repository contract and typed mutations. Keep this package Android-independent.
+* `storage/Entities.kt` defines identities, the device actor, profiles, members, accounts, categories, entries, budgets and favorites. `storage/KeelDatabase.kt` declares Room and its DAO. `storage/LedgerStore.kt` maps SQL rows to domain snapshots and writes only changed children in one transaction. Resolve the actual profile and check its revision inside every write. Advance the parent revision for every child mutation. Collectors observe the parent and reuse unchanged snapshots.
+* Keep exported schemas under `app/schemas`. Increment the Room version on schema changes, retain older exports, register a migration and test existing populated ledgers. Never silence a missing migration by dropping data.
 * `data/HistoryFilter.kt` provides shared date, type, category, member and text search. Apply the same filters for chart drill-downs and History.
 * `MainActivity.kt` owns edge-to-edge bars and the selected locale. `KeelViewModel.kt` currently owns session updates, profile snapshots and interface preferences. Keep financial calculations independent of Compose and separate financial records from device preferences. Handle loading, empty, ready and failure states explicitly.
 * `ui/Design.kt` contains Indigo colors, typography, category icons, avatars and locale-aware formatters. `ui/KeelApp.kt` owns tab state, modal routes, back behavior and filtered History navigation. Keep destination data scoped to the active profile. `ui/Home.kt` shows account totals, monthly flows, budgets, recent activity and members.
 * Set the locale in `MainActivity.attachBaseContext` so separate dialog and popup windows inherit it. Recreate the activity on a language change while retaining the ViewModel. Check a profile picker and the date dialog in the chosen language when the device language differs.
-* `ui/History.kt` groups and filters. Allow filters to wrap so drill-down categories stay visible. `ui/Transactions.kt` renders shared rows and transaction details. `ui/AddTransaction.kt` contains the keypad, type controls, favorite and recent shortcuts, account chooser, date and note editors. A draft has ID zero until the ViewModel assigns a unique ID.
+* `ui/History.kt` groups and filters. Allow filters to wrap so drill-down categories stay visible. `ui/Transactions.kt` renders shared rows and transaction details. `ui/AddTransaction.kt` contains the keypad, type controls, favorite and recent shortcuts, account chooser, date and note editors. New drafts use an empty ID and revision zero. Assign a new UUID on save. For edits, preserve the ID and require the original revision.
 * `ui/Reports.kt` computes period summaries and renders the ring, member/category breakdowns and comparison bars. The ring selects a segment. Its center and the matching rows drill into History. `ui/Budgets.kt` owns monthly limits and decimal parsing. Zero disables a category limit. Spending with no limit still counts toward overall spend.
-* `ui/Settings.kt` manages profiles, accounts, favorite categories, currency, language and appearance. A preference change must never reinterpret historical amounts. No financial notes or names belong in preferences.
+* `ui/Settings.kt` routes management sheets. `ui/Onboarding.kt` handles setup and currency. `ui/ManagementRecords.kt` manages profiles, accounts and local payers. `ui/ManagementCategories.kt` edits category trees, icons, colours and favorites. A preference change must never reinterpret historical amounts. No financial notes or names belong in preferences.
 * Under `app/src/main/res`, keep the matching English `values` and Russian `values-ru` XML files synchronized. Separate files cover history, reports, budgets and entry. The debug2 launcher label override lives in `app/src/debug2/res/values`. Never stage an entire variant directory, which may contain a personal Firebase configuration.
 
 ## Checks
 
 Run from the repository root with the host's Gradle wrapper launcher. For a build-only change, start with `./gradlew :app:checkDebugAarMetadata :app:checkDebug2AarMetadata`.
 
-For balances and sample integrity use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.data.SampleRepositoryTest`. For filtering use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.data.HistoryFilterTest`. Both run in `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.data.*'`.
+For balances, validation and exact amounts use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.data.FinanceTest`. For filtering use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.data.HistoryFilterTest`. Both run in `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.data.*'`.
 
 For entry parsing, keyboard boundaries and money formatting use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.ui.AmountTest`. Use `./gradlew :app:processDebugResources :app:processDebug2Resources` for resource changes. Reports are under `app/build/reports/`.
+
+For file-backed SQLite tests use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.storage.LedgerStoreTest`. Robolectric uses a private temporary database and Android API 34 libraries. The first run downloads those artifacts. Keep each test isolated from user data.
 
 ### Full verification
 

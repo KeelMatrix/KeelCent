@@ -18,7 +18,17 @@ Read `docs/development.md` for the portable toolchain, side-by-side APKs, device
 * `gradle.properties` caps workers and JVM heap. The first build needs access to Google's Maven repository and Maven Central. Use `--offline` only once dependencies are cached.
 * `firebase.json` and `firestore.rules` are separate infrastructure. Do not loosen rules to make a demo work.
 
+## Source map
+
+Start under `app/src/main/java/io/github/keelmatrix/keelcent/`. Unit tests mirror that package in `app/src/test/java/`.
+
+* `data/Ledger.kt` defines positive minor-unit entries, reference checks, ordering, account balances and the fixed demo conversion. Transfers require distinct accounts and affect neither income nor spending. Aggregate displayed entries so the rows reconcile with totals.
+* `data/SampleRepository.kt` seeds three profiles relative to the supplied local date, including three completed months. Each update validates the profile and replaces an immutable snapshot.
+* `data/HistoryFilter.kt` provides shared date, type, category, member and text search. Apply the same filters for chart drill-downs and History.
+
 ## Checks
+
+For balances and sample integrity use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.data.SampleRepositoryTest`. For filtering use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.data.HistoryFilterTest`. Both run in `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.data.*'`.
 
 From the repository root, substitute the host's Gradle wrapper launcher as appropriate. For a build-only change, start with `./gradlew :app:checkDebugAarMetadata :app:checkDebug2AarMetadata`. Run targeted unit tests when changing data or filtering. Before delivery, run both variants' unit tests, lint and assemblies. Check each APK signature and manifest with SDK tools. Verify UI on a user-authorized physical test device, including both languages and themes. Avoid storing device identifiers or unrelated phone data. Record gaps honestly.
 

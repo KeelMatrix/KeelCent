@@ -1,0 +1,256 @@
+package io.github.keelmatrix.keelcent.ui
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.keelmatrix.keelcent.R
+import io.github.keelmatrix.keelcent.data.*
+import java.time.LocalDate
+import java.time.YearMonth
+
+@Composable
+fun History(
+    profile: Profile,
+    today: LocalDate,
+    initial: HistoryFilter,
+    onEntry: (Entry) -> Unit,
+    onBack: (() -> Unit)?
+) {
+    var filter by rememberSaveable(profile.id, initial) { mutableStateOf(initial) }
+    var query by rememberSaveable(profile.id, initial) { mutableStateOf("") }
+    val categories = Category.entries.associateWith { it.label() }
+    val kinds = Kind.entries.associateWith { it.label() }
+    val groups = remember(profile, filter, query, categories, kinds) {
+        filter.entries(profile, query, categories, kinds).groupBy { it.date }
+    }
+    val focus = LocalFocusManager.current
+    val filtered = filter != HistoryFilter() || query.isNotEmpty()
+    fun reset() {
+        query = ""
+        filter = HistoryFilter()
+        focus.clearFocus()
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(
+                start = if (onBack == null) 20.dp else 8.dp,
+                end = 20.dp, top = 8.dp, bottom = 8.dp
+            ).heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.history_back))
+                }
+            }
+            Text(
+                stringResource(R.string.history_title),
+                Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            if (filtered) TextButton(onClick = ::reset) { Text(stringResource(R.string.history_reset)) }
+        }
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            placeholder = { Text(stringResource(R.string.history_search)) },
+            trailingIcon = if (query.isEmpty()) null else {
+                { IconButton(onClick = { query = "" }) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.history_clear))
+                } }
+            },
+            shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+            ),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() })
+        )
+        HistoryFilters(profile, today, filter) {
+            filter = it
+            focus.clearFocus()
+        }
+        if (groups.isEmpty()) {
+            Column(
+                Modifier.fillMaxWidth().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    stringResource(if (filtered) R.string.history_no_results else R.string.history_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center
+                )
+                if (filtered) TextButton(onClick = ::reset) { Text(stringResource(R.string.history_show_all)) }
+            }
+        } else key(profile.id, query, filter) {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            ) {
+                groups.forEach { (day, entries) ->
+                    item(key = day.toString()) { DayHeading(day, today, entries, profile.unit) }
+                    items(entries, key = { it.id }) { entry ->
+                        TransactionRow(profile, entry) {
+                            focus.clearFocus()
+                            onEntry(entry)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayHeading(day: LocalDate, today: LocalDate, entries: List<Entry>, unit: MoneyUnit) {
+    val date = when (day) {
+        today -> stringResource(R.string.history_today)
+        today.minusDays(1) -> stringResource(R.string.history_yesterday)
+        else -> displayDate(day)
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            date, Modifier.weight(1f).semantics { heading() },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
+        )
+        if (entries.size > 1 && entries.any { it.kind != Kind.TRANSFER }) {
+            val net = entries.total(Kind.INCOME) - entries.total(Kind.EXPENSE)
+            Text(
+                (if (net > 0) "+" else "") + money(net, unit),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun HistoryFilters(
+    profile: Profile,
+    today: LocalDate,
+    filter: HistoryFilter,
+    onChange: (HistoryFilter) -> Unit
+) {
+    val latest = YearMonth.from(today)
+    val months = remember(profile.entries, latest, filter.month) {
+        (listOfNotNull(latest, latest.minusMonths(1), filter.month) +
+            profile.entries.map { YearMonth.from(it.date) }).distinct().sortedDescending()
+    }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (filter.kind != null) {
+            FilterChip(
+                selected = true,
+                onClick = { onChange(filter.copy(kind = null)) },
+                label = { Text(filter.kind.label()) },
+                shape = RoundedCornerShape(50),
+                trailingIcon = {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.history_remove_kind), Modifier.size(16.dp))
+                }
+            )
+        }
+        HistoryMenu(
+            stringResource(R.string.history_period), stringResource(R.string.history_all_periods),
+            months, filter.month, { monthName(it) }
+        ) { onChange(filter.copy(month = it)) }
+        HistoryMenu(
+            stringResource(R.string.history_member), stringResource(R.string.history_all_members),
+            profile.members, profile.members.find { it.id == filter.memberId }, { it.name.localized() }
+        ) { onChange(filter.copy(memberId = it?.id)) }
+        HistoryMenu(
+            stringResource(R.string.history_category), stringResource(R.string.history_all_categories),
+            Category.entries, filter.category, { it.label() }
+        ) { category ->
+            val kind = filter.kind?.takeIf { category == null || category.kind == it }
+            onChange(filter.copy(category = category, kind = kind))
+        }
+    }
+}
+
+@Composable
+private fun <T : Any> HistoryMenu(
+    title: String,
+    all: String,
+    options: List<T>,
+    selected: T?,
+    label: @Composable (T) -> String,
+    onSelect: (T?) -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    Box {
+        FilterChip(
+            selected = selected != null,
+            onClick = {
+                focus.clearFocus()
+                open = true
+            },
+            shape = RoundedCornerShape(50),
+            label = {
+                Text(
+                    if (selected == null) title else label(selected),
+                    Modifier.widthIn(max = 154.dp),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            },
+            trailingIcon = { Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp)) }
+        )
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier.widthIn(min = 184.dp).heightIn(max = 384.dp)
+        ) {
+            (listOf<T?>(null) + options).forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(if (option == null) all else label(option)) },
+                    trailingIcon = if (option == selected) {
+                        { Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary) }
+                    } else null,
+                    onClick = {
+                        open = false
+                        onSelect(option)
+                    }
+                )
+            }
+        }
+    }
+}

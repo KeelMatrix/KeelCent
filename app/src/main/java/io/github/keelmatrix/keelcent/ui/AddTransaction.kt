@@ -1,0 +1,489 @@
+package io.github.keelmatrix.keelcent.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.keelmatrix.keelcent.R
+import io.github.keelmatrix.keelcent.data.*
+import java.text.DecimalFormatSymbols
+import java.text.NumberFormat
+import java.time.LocalDate
+
+private enum class EntryPicker { CATEGORY, SOURCE, DESTINATION, DATE, MEMBER, NOTE }
+
+// Keep the editable representation separate from formatting so "1.", "1.0" and "1.00"
+// behave predictably when the user backspaces or switches locales.
+internal fun appendAmountKey(current: String, key: Char): String = when {
+    key == '.' -> if ('.' in current) current else current.ifEmpty { "0" } + key
+    key !in '0'..'9' -> current
+    current == "0" -> key.toString()
+    '.' in current -> if (current.substringAfter('.').length < 2) current + key else current
+    current.length < 8 -> current + key
+    else -> current
+}
+
+internal fun entryMinorUnits(input: String): Long =
+    (input.substringBefore('.').toLongOrNull() ?: 0L) * 100 +
+        input.substringAfter('.', "").padEnd(2, '0').toLong()
+
+@Composable
+fun AddTransaction(
+    profile: Profile,
+    today: LocalDate,
+    favorites: List<Category>,
+    onClose: () -> Unit,
+    onSave: (Entry) -> Unit,
+) {
+    var kind by rememberSaveable(profile.id) { mutableStateOf(Kind.EXPENSE) }
+    var raw by rememberSaveable(profile.id) { mutableStateOf("") }
+    var note by rememberSaveable(profile.id) { mutableStateOf("") }
+    var date by rememberSaveable(profile.id) { mutableStateOf(today) }
+    var member by rememberSaveable(profile.id) { mutableIntStateOf(profile.members.first().id) }
+    var from by rememberSaveable(profile.id) {
+        mutableIntStateOf(profile.entries.firstOrNull()?.accountId ?: profile.accounts.first().id)
+    }
+    var to by rememberSaveable(profile.id) {
+        mutableIntStateOf(profile.accounts.first { it.id != from }.id)
+    }
+    var picker by rememberSaveable { mutableStateOf<EntryPicker?>(null) }
+    val dismiss = { picker = null }
+    val amount = entryMinorUnits(raw)
+    val transfer = kind == Kind.TRANSFER
+    val source = profile.accounts.first { it.id == from }.name.localized()
+    val destination = profile.accounts.first { it.id == to }.name.localized()
+    val person = profile.members.first { it.id == member }.name.localized()
+    val memberTitle = stringResource(when (kind) {
+        Kind.EXPENSE -> R.string.add_payer
+        Kind.INCOME -> R.string.add_recipient
+        Kind.TRANSFER -> R.string.add_member
+    })
+    val options = Category.entries.filter { it.kind == kind }
+    val starred = favorites.filter { it in options }
+    val recent = remember(profile.entries, kind) {
+        profile.entries.filter { it.kind == kind }.map { it.category }.distinct().take(4)
+    }
+    var category by rememberSaveable(profile.id, kind) {
+        mutableStateOf(starred.firstOrNull() ?: recent.firstOrNull() ?: options.first())
+    }
+    val swap = { val old = from; from = to; to = old }
+    val submit = {
+        if (amount > 0L) {
+            onSave(Entry(
+                id = 0L, kind = kind, amount = amount, category = category,
+                accountId = from, toAccountId = if (transfer) to else null,
+                memberId = member, date = date, note = LocalName(note.trim()),
+            ))
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
+        val split = maxWidth >= 640.dp && maxWidth > maxHeight
+        val tiny = !split && maxHeight < 480.dp
+        val compact = maxHeight < 735.dp
+        val form: @Composable (Modifier) -> Unit = { modifier ->
+            val content = if (tiny) modifier else modifier.verticalScroll(rememberScrollState())
+            Column(content.padding(horizontal = 20.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = if (compact) 54.dp else 66.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.add_title), style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold)
+                        Text(profile.name.localized(), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.Rounded.Close, stringResource(R.string.add_close))
+                    }
+                }
+                KindSwitch(kind) { kind = it }
+                EntryAmount(raw, profile.unit, compact)
+                if (transfer) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Field(Modifier.weight(1f), Icons.Rounded.AccountBalanceWallet,
+                            stringResource(R.string.add_from), source) { picker = EntryPicker.SOURCE }
+                        IconButton(onClick = swap) {
+                            Icon(Icons.Rounded.SwapHoriz, stringResource(R.string.add_swap),
+                                tint = MaterialTheme.colorScheme.primary)
+                        }
+                        Field(Modifier.weight(1f), Icons.Rounded.AccountBalanceWallet,
+                            stringResource(R.string.add_to), destination) { picker = EntryPicker.DESTINATION }
+                    }
+                } else {
+                    CategoryShortcuts(starred, recent, options, category,
+                        onSelect = { category = it }, onShowAll = { picker = EntryPicker.CATEGORY })
+                }
+                Spacer(Modifier.height(if (compact) 6.dp else 14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!transfer) {
+                        Field(Modifier.weight(1f), Icons.Rounded.AccountBalanceWallet,
+                            stringResource(R.string.add_account), source) { picker = EntryPicker.SOURCE }
+                    }
+                    Field(Modifier.weight(1f), Icons.Rounded.CalendarToday,
+                        stringResource(R.string.add_date), displayDate(date)) { picker = EntryPicker.DATE }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Field(Modifier.weight(1f), Icons.Rounded.Person, memberTitle, person) {
+                        picker = EntryPicker.MEMBER
+                    }
+                    Field(Modifier.weight(1f), Icons.Rounded.Edit, stringResource(R.string.add_note),
+                        note.ifBlank { stringResource(R.string.add_optional) }) { picker = EntryPicker.NOTE }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+        val keypad: @Composable (Modifier) -> Unit = { modifier ->
+            AmountPad(modifier, raw, amount, profile.unit, if (compact) 48.dp else 58.dp,
+                onEdit = { raw = it }, onSave = submit)
+        }
+        if (split) {
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                form(Modifier.weight(1.2f).fillMaxHeight())
+                keypad(Modifier.weight(1f).verticalScroll(rememberScrollState()))
+            }
+        } else {
+            val scroll = if (tiny) Modifier.verticalScroll(rememberScrollState()) else Modifier
+            Column(Modifier.widthIn(max = 560.dp).fillMaxSize().then(scroll),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                form(if (tiny) Modifier else Modifier.weight(1f))
+                keypad(Modifier.fillMaxWidth())
+            }
+        }
+    }
+
+    when (picker) {
+        EntryPicker.CATEGORY -> ChoiceSheet(stringResource(R.string.add_categories),
+            options, category, { it.label() }, dismiss, { category = it }) { CategoryBadge(it) }
+        EntryPicker.SOURCE, EntryPicker.DESTINATION -> {
+            val selectingFrom = picker == EntryPicker.SOURCE
+            val title = when {
+                !transfer -> R.string.add_account
+                selectingFrom -> R.string.add_from
+                else -> R.string.add_to
+            }
+            ChoiceSheet(stringResource(title), profile.accounts,
+                profile.accounts.first { it.id == if (selectingFrom) from else to },
+                { it.name.localized() }, dismiss, { account ->
+                    when {
+                        selectingFrom && account.id == to -> swap()
+                        !selectingFrom && account.id == from -> swap()
+                        selectingFrom -> from = account.id
+                        else -> to = account.id
+                    }
+                }, detail = { money(profile.accountBalance(it.id), profile.unit) })
+        }
+        EntryPicker.MEMBER -> ChoiceSheet(memberTitle, profile.members,
+            profile.members.first { it.id == member }, { it.name.localized() }, dismiss, { member = it.id }) {
+            MemberAvatar(it)
+        }
+        EntryPicker.DATE -> EntryDatePicker(date, today, dismiss) { date = it }
+        EntryPicker.NOTE -> NoteDialog(note, dismiss) { note = it }
+        null -> Unit
+    }
+}
+
+@Composable
+private fun KindSwitch(selected: Kind, onChange: (Kind) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().selectableGroup()
+        .background(colors.surfaceContainerLow, RoundedCornerShape(16.dp)).padding(3.dp)) {
+        Kind.entries.forEach { kind ->
+            val active = kind == selected
+            val fill by animateColorAsState(
+                if (active) colors.surface else colors.surfaceContainerLow,
+                tween(140), label = "transaction type"
+            )
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(13.dp))
+                .background(fill)
+                .selectable(active, role = Role.Tab, onClick = { onChange(kind) })
+                .heightIn(min = 48.dp).padding(horizontal = 2.dp),
+                contentAlignment = Alignment.Center) {
+                Text(kind.label(), color = if (active) kind.color() else colors.onSurfaceVariant,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntryAmount(raw: String, unit: MoneyUnit, compact: Boolean) {
+    val locale = appLocale()
+    val number = remember(raw, locale) {
+        val whole = NumberFormat.getIntegerInstance(locale).format(raw.substringBefore('.').toLongOrNull() ?: 0L)
+        if ('.' in raw) whole + DecimalFormatSymbols.getInstance(locale).decimalSeparator +
+            raw.substringAfter('.') else whole
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = if (compact) 66.dp else 90.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(unit.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(10.dp))
+        BasicText(text = number, modifier = Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.displayMedium.copy(
+                color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum"),
+            autoSize = TextAutoSize.StepBased(16.sp, 46.sp), maxLines = 1)
+    }
+}
+
+@Composable
+private fun CategoryShortcuts(
+    favorites: List<Category>,
+    recent: List<Category>,
+    options: List<Category>,
+    selected: Category,
+    onSelect: (Category) -> Unit,
+    onShowAll: () -> Unit,
+) {
+    var showRecent by rememberSaveable(options.first()) { mutableStateOf(favorites.isEmpty()) }
+    val colors = MaterialTheme.colorScheme
+    val simple = options.size <= 2 || (favorites.isEmpty() && recent.isEmpty())
+    val shortcuts = when {
+        simple -> options
+        showRecent -> recent
+        else -> favorites
+    }
+    // A pick from the full list remains visible even if it is outside the quick picks.
+    val visible = if (selected in shortcuts.take(4)) shortcuts.take(4)
+        else (listOf(selected) + shortcuts).distinct().take(4)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (simple) {
+            Text(stringResource(R.string.add_category), style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold)
+        } else {
+            listOf(false, true).forEach { isRecent ->
+                if ((if (isRecent) recent else favorites).isEmpty()) return@forEach
+                val active = isRecent == showRecent
+                Text(
+                    stringResource(if (isRecent) R.string.add_recent else R.string.add_favorites),
+                    modifier = Modifier.selectable(active, role = Role.Tab, onClick = { showRecent = isRecent })
+                        .padding(end = 14.dp, top = 14.dp, bottom = 14.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    color = if (active) colors.onSurface else colors.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onShowAll) {
+            Icon(Icons.Rounded.GridView, stringResource(R.string.add_categories), tint = colors.primary)
+        }
+    }
+    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        visible.forEach { category ->
+            val active = category == selected
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                    .background(if (active) colors.primaryContainer else colors.background)
+                    .selectable(active, role = Role.RadioButton, onClick = { onSelect(category) })
+                    .padding(vertical = 6.dp, horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CategoryBadge(category, 32.dp)
+                Spacer(Modifier.height(4.dp))
+                Text(category.label(), style = MaterialTheme.typography.labelMedium,
+                    color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Field(modifier: Modifier, icon: ImageVector, label: String, value: String, click: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier.clip(RoundedCornerShape(14.dp)).background(colors.surface)
+            .clickable(role = Role.Button, onClick = click)
+            .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(icon, null, Modifier.size(19.dp), tint = colors.onSurfaceVariant)
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun AmountPad(
+    modifier: Modifier,
+    raw: String,
+    amount: Long,
+    unit: MoneyUnit,
+    rowHeight: Dp,
+    onEdit: (String) -> Unit,
+    onSave: () -> Unit,
+) {
+    val locale = appLocale()
+    val separator = remember(locale) { DecimalFormatSymbols.getInstance(locale).decimalSeparator.toString() }
+    val colors = MaterialTheme.colorScheme
+    val decimalName = stringResource(R.string.add_decimal)
+    val clearLabel = stringResource(R.string.add_clear)
+    Column(
+        modifier.background(colors.surface, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+    ) {
+        listOf("123", "456", "789", ".0x").forEach { digits ->
+            Row(Modifier.fillMaxWidth()) {
+                digits.forEach { key ->
+                    val button = Modifier.weight(1f).heightIn(min = rowHeight).clip(RoundedCornerShape(16.dp))
+                    if (key == 'x') {
+                        Box(button.combinedClickable(
+                            role = Role.Button,
+                            onClick = { onEdit(raw.dropLast(1)) },
+                            onLongClickLabel = clearLabel,
+                            onLongClick = { onEdit("") },
+                        ), contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.Backspace, stringResource(R.string.add_backspace))
+                        }
+                    } else {
+                        Box(button.clickable(role = Role.Button) { onEdit(appendAmountKey(raw, key)) }
+                            .semantics { if (key == '.') contentDescription = decimalName },
+                            contentAlignment = Alignment.Center) {
+                            Text(if (key == '.') separator else key.toString(),
+                                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Button(onClick = onSave, enabled = amount > 0, shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+            Text(if (amount > 0) stringResource(R.string.add_save_amount, money(amount, unit))
+                else stringResource(R.string.add_save), fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T : Any> ChoiceSheet(
+    title: String,
+    choices: List<T>,
+    selected: T,
+    label: @Composable (T) -> String,
+    dismiss: () -> Unit,
+    onSelect: (T) -> Unit,
+    detail: (@Composable (T) -> String)? = null,
+    leading: (@Composable (T) -> Unit)? = null,
+) {
+    ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Text(title, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        LazyColumn(Modifier.selectableGroup(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            items(choices) { item ->
+                Row(Modifier.fillMaxWidth().selectable(item == selected, role = Role.RadioButton) {
+                    onSelect(item)
+                    dismiss()
+                }.heightIn(min = 56.dp).padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    leading?.invoke(item)
+                    Column(Modifier.weight(1f)) {
+                        Text(label(item))
+                        if (detail != null) Text(detail(item), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (selected == item) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+}
+
+private const val MILLIS_PER_DAY = 86_400_000L
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EntryDatePicker(date: LocalDate, today: LocalDate, dismiss: () -> Unit, update: (LocalDate) -> Unit) {
+    // Material date pickers use midnight UTC, independent of the phone's time zone.
+    val valid = remember(today) {
+        object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= today.toEpochDay() * MILLIS_PER_DAY
+        }
+    }
+    val state = rememberDatePickerState(initialSelectedDateMillis = date.toEpochDay() * MILLIS_PER_DAY,
+        yearRange = 1900..today.year, selectableDates = valid)
+    DatePickerDialog(onDismissRequest = dismiss, confirmButton = {
+        TextButton(enabled = state.selectedDateMillis != null, onClick = {
+            state.selectedDateMillis?.let { update(LocalDate.ofEpochDay(it / MILLIS_PER_DAY)) }
+            dismiss()
+        }) { Text(stringResource(R.string.add_done)) }
+    }, dismissButton = {
+        TextButton(onClick = dismiss) { Text(stringResource(R.string.add_cancel)) }
+    }) {
+        DatePicker(state, modifier = Modifier.verticalScroll(rememberScrollState()), showModeToggle = false)
+    }
+}
+
+@Composable
+private fun NoteDialog(note: String, dismiss: () -> Unit, update: (String) -> Unit) {
+    var draft by rememberSaveable { mutableStateOf(note) }
+    val focus = remember { FocusRequester() }
+    val done = { update(draft.trim()); dismiss() }
+    AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.add_note)) },
+        text = {
+            OutlinedTextField(value = draft, onValueChange = { draft = it.take(160) },
+                modifier = Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
+                placeholder = { Text(stringResource(R.string.add_optional)) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { done() }))
+            LaunchedEffect(Unit) { focus.requestFocus() }
+        },
+        confirmButton = { TextButton(onClick = done) { Text(stringResource(R.string.add_done)) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.add_cancel)) } })
+}

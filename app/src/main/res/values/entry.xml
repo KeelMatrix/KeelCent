@@ -1,0 +1,25 @@
+<resources>
+    <string name="add_title">Add transaction</string>
+    <string name="add_close">Close</string>
+    <string name="add_save">Save</string>
+    <string name="add_save_amount">Save · %1$s</string>
+    <string name="add_favorites">Favorites</string>
+    <string name="add_recent">Recent</string>
+    <string name="add_categories">All categories</string>
+    <string name="add_category">Category</string>
+    <string name="add_account">Account</string>
+    <string name="add_from">From</string>
+    <string name="add_to">To</string>
+    <string name="add_swap">Swap accounts</string>
+    <string name="add_date">Date</string>
+    <string name="add_payer">Paid by</string>
+    <string name="add_recipient">Received by</string>
+    <string name="add_member">Member</string>
+    <string name="add_note">Note</string>
+    <string name="add_optional">Optional</string>
+    <string name="add_done">Done</string>
+    <string name="add_cancel">Cancel</string>
+    <string name="add_backspace">Delete last digit</string>
+    <string name="add_clear">Clear amount</string>
+    <string name="add_decimal">Decimal separator</string>
+</resources>

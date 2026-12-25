@@ -1,0 +1,19 @@
+<resources>
+    <string name="history_title">История</string>
+    <string name="history_back">Назад</string>
+    <string name="history_reset">Сбросить</string>
+    <string name="history_search">Поиск по операциям</string>
+    <string name="history_clear">Очистить поиск</string>
+    <string name="history_no_results">Подходящих операций нет</string>
+    <string name="history_empty">Пока нет операций</string>
+    <string name="history_show_all">Показать все операции</string>
+    <string name="history_today">Сегодня</string>
+    <string name="history_yesterday">Вчера</string>
+    <string name="history_period">Период</string>
+    <string name="history_all_periods">За всё время</string>
+    <string name="history_member">Участник</string>
+    <string name="history_all_members">Все участники</string>
+    <string name="history_category">Категория</string>
+    <string name="history_all_categories">Все категории</string>
+    <string name="history_remove_kind">Убрать фильтр по типу операции</string>
+</resources>

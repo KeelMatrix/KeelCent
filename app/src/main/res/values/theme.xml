@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name" translatable="false">KeelCent</string>
+    <color name="indigo">#6366F1</color>
+    <style name="Theme.KeelCent" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/indigo</item>
+        <item name="android:colorAccent">@color/indigo</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="budget_title">Бюджеты</string>
+    <string name="budget_back">Назад</string>
+    <string name="budget_spent">Потрачено</string>
+    <string name="budget_limit">Лимит на месяц</string>
+    <string name="budget_remaining">Остаток на месяц</string>
+    <string name="budget_over">Перерасход</string>
+    <string name="budget_unallocated">В том числе %1$s в категориях без лимита.</string>
+    <string name="budget_no_limits">Задайте месячный лимит для любой категории ниже.</string>
+    <string name="budget_categories">Лимиты по категориям</string>
+    <string name="budget_none">Без лимита</string>
+    <string name="budget_ratio">%1$s / %2$s</string>
+    <string name="budget_edit">Изменить лимит для категории «%1$s»</string>
+    <string name="budget_history">Посмотреть операции</string>
+    <string name="budget_zero">Введите 0, чтобы убрать лимит.</string>
+    <string name="budget_format">До 8 цифр до запятой и 2 после неё.</string>
+    <string name="budget_save">Сохранить</string>
+    <string name="budget_cancel">Отмена</string>
+</resources>

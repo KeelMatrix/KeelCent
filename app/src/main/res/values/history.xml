@@ -1,0 +1,19 @@
+<resources>
+    <string name="history_title">History</string>
+    <string name="history_back">Back</string>
+    <string name="history_reset">Reset</string>
+    <string name="history_search">Search transactions</string>
+    <string name="history_clear">Clear search</string>
+    <string name="history_no_results">No matching transactions</string>
+    <string name="history_empty">No transactions yet</string>
+    <string name="history_show_all">Show all transactions</string>
+    <string name="history_today">Today</string>
+    <string name="history_yesterday">Yesterday</string>
+    <string name="history_period">Period</string>
+    <string name="history_all_periods">All time</string>
+    <string name="history_member">Member</string>
+    <string name="history_all_members">All members</string>
+    <string name="history_category">Category</string>
+    <string name="history_all_categories">All categories</string>
+    <string name="history_remove_kind">Remove transaction type filter</string>
+</resources>

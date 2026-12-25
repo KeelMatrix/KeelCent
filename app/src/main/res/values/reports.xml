@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="report_title">Reports</string>
+    <string name="report_categories">By category</string>
+    <string name="report_members">By member</string>
+    <string name="report_spending">Total spent</string>
+    <string name="report_open">Transactions</string>
+    <string name="report_empty">No spending this month</string>
+    <string name="report_more">%1$s more than the previous month</string>
+    <string name="report_less">%1$s less than the previous month</string>
+    <string name="report_same">Same as the previous month</string>
+    <string name="report_no_baseline">No spending in the previous month</string>
+    <string name="report_comparison">Income vs expenses</string>
+    <string name="report_focus">Show %1$s</string>
+    <string name="report_reset">Show total spending</string>
+</resources>

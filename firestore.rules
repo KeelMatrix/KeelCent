@@ -1,9 +1,142 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Keep all client access closed until profile membership rules are ready.
-    match /{document=**} {
-      allow read, write: if false;
+    function google() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.firebase.identities['google.com'].size() == 1
+        && subject() is string && subject().size() > 0;
+    }
+
+    function subject() {
+      return request.auth.token.firebase.identities['google.com'][0];
+    }
+
+    function owner(uid) {
+      return google() && request.auth.uid == uid;
+    }
+
+    function admin() {
+      return subject() == get(/databases/$(database)/documents/instance/administrator).data.googleSubject;
+    }
+
+    // Provisioned by a trusted project operator. There is no client bootstrap or first-login grant.
+    match /instance/administrator {
+      allow get: if google() && resource.data.googleSubject == subject();
+    }
+
+    function uuid(value) {
+      return value is string && value.matches('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}');
+    }
+
+    function label(value) {
+      return value is string && value.size() > 0 && value.size() <= 36 && value.matches('.*[^\\s].*');
+    }
+
+    function timeOrNull(value) {
+      return value == null || (value is int && value >= 0);
+    }
+
+    // Every required field is accessed directly below. Exact sizes reject injected fields.
+    function audit(d, id) {
+      return d.id == id && d.revision is int && d.revision > 0
+        && d.createdAt is int && d.createdAt >= 0 && uuid(d.createdBy)
+        && d.updatedAt is int && d.updatedAt >= 0 && uuid(d.updatedBy)
+        && timeOrNull(d.deletedAt);
+    }
+
+    function monetary(d) {
+      return d.scale is int && d.scale >= 0 && d.scale <= 4
+        && d.currency is string && d.currency.matches('[A-Z]{3}');
+    }
+
+    function positive(d) {
+      return monetary(d) && d.amount is int && d.amount > 0 && d.amount <= 9999999999999999;
+    }
+
+    function palette(v) {
+      return v in ['GROCERIES','DINING','TRANSPORT','HOME','SHOPPING','HEALTH',
+                   'FUN','TRAVEL','SALARY','OTHER_INCOME','TRANSFER'];
+    }
+
+    function entry(d) {
+      return d.size() == 21 && positive(d)
+        && uuid(d.accountId) && uuid(d.payerId)
+        && ((d.kind == 'TRANSFER' && d.categoryId == null && uuid(d.toAccountId)
+                && d.accountId != d.toAccountId)
+            || (d.kind in ['INCOME', 'EXPENSE'] && uuid(d.categoryId) && d.toAccountId == null))
+        && d.localDay is int && d.localDay >= -25567 && d.localDay <= 2932896
+        && d.nanoOfDay is int && d.nanoOfDay >= 0 && d.nanoOfDay < 86400000000000
+        && d.zone is string && d.zone.size() > 0 && d.zone.size() <= 128
+        && d.note is string && d.note.size() <= 500
+        && d.quotes is string && d.quotes.size() <= 16384
+        && (d.quotes == '' || (d.quotes + ';').matches('([A-Z]{3}:[0-4]:[1-9][0-9]{0,15}:([0-9]{1,24}([.][0-9]{1,24})?)?;)+'));
+    }
+
+    function child(kind, d) {
+      return (kind == 'entries' && entry(d))
+        || (kind == 'accounts' && d.size() == 13 && label(d.name)
+            && monetary(d) && d.opening is int && d.opening >= -9999999999999999
+            && d.opening <= 9999999999999999 && timeOrNull(d.archivedAt))
+        || (kind == 'members' && d.size() == 12 && label(d.name) && label(d.nameRu)
+            && (d.identityId == null || uuid(d.identityId)) && timeOrNull(d.archivedAt))
+        || (kind == 'categories' && d.size() == 15 && label(d.name) && label(d.nameRu)
+            && d.kind in ['INCOME','EXPENSE'] && timeOrNull(d.archivedAt)
+            && (d.parentId == null || (uuid(d.parentId) && d.parentId != d.id))
+            && palette(d.icon) && palette(d.tint))
+        || (kind == 'budgets' && d.size() == 12 && uuid(d.categoryId) && positive(d))
+        || (kind == 'favorites' && d.size() == 10 && uuid(d.categoryId)
+            && d.position is int && d.position >= 0);
+    }
+
+    function payload(r, pid) {
+      let d = r.data;
+      return d is map && r.removed is bool
+        && ((r.removed && r.kind != 'profiles' && d.size() == 0)
+            || (!r.removed && audit(d, r.rowId)
+                && ((r.kind == 'profiles' && d.size() == 11 && d.id == pid
+                        && label(d.name) && monetary(d) && uuid(d.ownerId))
+                    || (r.kind != 'profiles' && d.profileId == pid && child(r.kind, d)))));
+    }
+
+    match /users/{uid}/ledgers/{pid} {
+      function profileWritten(next) {
+        let key = 'profiles_' + pid;
+        let profile = getAfter(/databases/$(database)/documents/users/$(uid)/ledgers/$(pid)/rows/$(key)).data;
+        return profile.generation == next.generation && profile.operation == next.operation
+          && profile.removed == false;
+      }
+
+      function head(next) {
+        return uuid(pid) && next.size() == 6 && next.ownerId == uid && next.format is int && next.format == 1
+          && next.generation is int && next.count is int && next.count >= 1
+          && uuid(next.operation) && next.updatedAt == request.time && profileWritten(next);
+      }
+
+      allow get, list: if owner(uid);
+      allow create: if owner(uid) && admin() && request.resource.data.generation == 1 && head(request.resource.data);
+      allow update: if owner(uid) && resource.data.ownerId == uid
+        && request.resource.data.generation == resource.data.generation + 1
+        && request.resource.data.operation != resource.data.operation && head(request.resource.data);
+
+      match /rows/{key} {
+        function inCommit(r) {
+          let path = /databases/$(database)/documents/users/$(uid)/ledgers/$(pid);
+          let next = getAfter(path).data;
+          return next.ownerId == uid && next.generation == r.generation && next.operation == r.operation
+            && (!exists(path) || get(path).data.generation < next.generation);
+        }
+
+        allow get, list: if owner(uid) && exists(/databases/$(database)/documents/users/$(uid)/ledgers/$(pid));
+        allow create, update: if owner(uid) && request.resource.data.size() == 6
+          && request.resource.data.generation is int
+          && request.resource.data.kind in ['profiles','accounts','members','categories','entries','budgets','favorites']
+          && uuid(request.resource.data.rowId)
+          && key == request.resource.data.kind + '_' + request.resource.data.rowId
+          && inCommit(request.resource.data) && payload(request.resource.data, pid);
+      }
     }
   }
 }

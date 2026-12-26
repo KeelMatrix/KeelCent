@@ -1,11 +1,11 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing'
 import {
   collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, query,
-  serverTimestamp, setDoc, where, writeBatch
+  serverTimestamp, setDoc, setLogLevel, Timestamp, updateDoc, where, writeBatch
 } from 'firebase/firestore'
 
 // Never let the SDK fall back to a production host. Run with firebase emulators:exec.
@@ -28,6 +28,7 @@ function user(uid, sub, provider = 'google.com', verified = true) {
 }
 
 before(async () => {
+  setLogLevel('silent')
   env = await initializeTestEnvironment({
     projectId,
     firestore: { host: host.split(':')[0], port: Number(host.split(':')[1]),
@@ -44,28 +45,84 @@ before(async () => {
 
 after(async () => { await env?.cleanup() })
 
+const pathOf = (pid, uid = owner) => 'users/' + uid + '/ledgers/' + pid
+const address = uid => uid + '@example.invalid'
+const token = () => randomBytes(32).toString('hex')
+const primary = (pid, fields = {}) => ({ ...audit, id: pid, ownerId: actor, name: 'Local household', ...usd, ...fields })
+const transaction = (pid, id, fields = {}) => ({ ...audit, id, profileId: pid, ...expense, ...fields })
+
 function upload(db, {
-  uid = owner, pid = randomUUID(), generation = 1, operation = randomUUID(), head = {},
+  uid = owner, by = owner, pid = randomUUID(), generation = 1, operation = randomUUID(), head = {},
   profile = {}, writeHead = true, writeProfile = true, rows = []
 } = {}) {
-  const path = 'users/' + uid + '/ledgers/' + pid
+  const path = pathOf(pid, uid)
   const ledger = doc(db, path)
   const batch = writeBatch(db)
   if (writeHead) batch.set(ledger, {
     ownerId: uid, generation, operation, updatedAt: serverTimestamp(),
-    format: 1, count: rows.length + 1, ...head
+    format: 2, count: rows.length + 1, ...head
   })
   if (writeProfile) batch.set(doc(db, path + '/rows/profiles_' + pid), {
-    generation, operation, kind: 'profiles', rowId: pid, removed: false,
-    data: { ...audit, id: pid, ownerId: actor, name: 'Local household', ...usd, ...profile }
+    generation, operation, kind: 'profiles', rowId: pid, removed: false, data: primary(pid, profile)
   })
-  for (const { kind, id = randomUUID(), fields, overrides, key } of rows) {
-    batch.set(doc(db, path + '/rows/' + (key ?? kind + '_' + id)), {
+  for (const { kind, id = randomUUID(), fields, overrides, key, before = null, event = {} } of rows) {
+    const row = {
       kind, rowId: id, generation, operation, removed: false,
-      data: { ...audit, id, profileId: pid, ...fields }, ...overrides
+      data: { ...audit, id, profileId: pid, ...fields },
+      ...(kind === 'entries' ? { creator: by } : {}), ...overrides
+    }
+    batch.set(doc(db, path + '/rows/' + (key ?? kind + '_' + id)), row)
+    if (kind === 'entries' && event) batch.set(doc(db, path + '/events/' + operation + '_' + id), {
+      entry: id, actor: by, email: address(by), at: serverTimestamp(), before,
+      after: row.data, generation, operation, ...event
     })
   }
   return batch.commit()
+}
+
+const invitation = (db, code) => doc(db, 'invites/' + code)
+const grant = (db, pid, uid = 'guest') => doc(db, pathOf(pid) + '/participants/' + uid)
+const joined = (db, pid, uid = 'guest') => doc(db, 'users/' + uid + '/joined/' + pid)
+const header = (db, pid) => doc(db, pathOf(pid))
+const makeInvite = (pid, overrides) => ({
+  owner, profile: pid, email: address('guest'), by: owner, created: serverTimestamp(),
+  status: 'pending', ...overrides
+})
+
+async function issue(pid, uid = 'guest', db = admin, by = owner) {
+  const code = token()
+  await assertSucceeds(setDoc(invitation(db, code), makeInvite(pid, { by, email: address(uid) })))
+  return code
+}
+
+function redeem(db, pid, code, {
+  uid = 'guest', participant = {}, reverse = {}, status = 'accepted'
+} = {}) {
+  const batch = writeBatch(db)
+  if (status) batch.update(invitation(db, code), { status })
+  if (participant) batch.set(grant(db, pid, uid), {
+    uid, email: address(uid), owner, profile: pid, rights: ['VIEW'], active: true,
+    payerId: null, token: code, changed: serverTimestamp(), ...participant
+  })
+  if (reverse) batch.set(joined(db, pid, uid), { owner, profile: pid, ...reverse })
+  return batch.commit()
+}
+
+function adjust(db, pid, changes, uid = 'guest') {
+  return updateDoc(grant(db, pid, uid), { changed: serverTimestamp(), ...changes })
+}
+
+async function share(pid, rights = ['VIEW'], db = guest, uid = 'guest') {
+  const code = await issue(pid, uid)
+  await assertSucceeds(redeem(db, pid, code, { uid }))
+  await assertSucceeds(adjust(admin, pid, { rights }, uid))
+  return code
+}
+
+async function seed(rows = []) {
+  const pid = randomUUID()
+  await assertSucceeds(upload(admin, { pid, rows }))
+  return pid
 }
 
 const wallet = { name: 'Cash', ...usd, opening: -125, archivedAt: null }
@@ -126,12 +183,12 @@ test('all financial shapes in a single atomic initial upload and incremental que
   const all = collection(admin, path + '/rows')
   assert.equal((await getDocsFromServer(all)).size, rows.length + 1)
   await assertSucceeds(upload(admin, { pid, generation: 2, head: { count: rows.length + 1 }, rows: [
-    { kind: 'entries', id: entryId, fields: { ...expense, revision: 2, deletedAt: 42 } }
+    { kind: 'entries', id: entryId, fields: { ...expense, revision: 2, deletedAt: 42 }, before: transaction(pid, entryId) }
   ] }))
   const changed = await assertSucceeds(getDocsFromServer(query(all, where('generation', '>', 1))))
   assert.equal(changed.size, 2)
   assert.equal((await getDocFromServer(doc(all, 'entries_' + entryId))).data().data.deletedAt, 42)
-  await assertSucceeds(upload(admin, { pid, generation: 3, head: { count: rows.length }, rows: [
+  await assertFails(upload(admin, { pid, generation: 3, head: { count: rows.length }, rows: [
     { kind: 'entries', id: entryId, overrides: { removed: true, data: {} } }
   ] }))
 })
@@ -172,7 +229,7 @@ test('stale generation, replay, standalone rows and mismatched operations cannot
 })
 
 test('reject malformed metadata, inflated permissions, invalid money and foreign profile references', async () => {
-  for (const head of [{ count: 0 }, { format: 2 }, { updatedAt: 1 }, { isAdmin: true }]) {
+  for (const head of [{ count: 0 }, { format: 1 }, { updatedAt: 1 }, { isAdmin: true }]) {
     await assertFails(upload(admin, { head }))
   }
   for (const row of [
@@ -189,4 +246,337 @@ test('reject malformed metadata, inflated permissions, invalid money and foreign
     { kind: 'entries', fields: { ...expense, currency: 'dollars' } },
     { kind: 'entries', fields: { ...expense, kind: 'TRANSFER', categoryId: null, toAccountId: expense.accountId } }
   ]) await assertFails(upload(admin, { rows: [row] }))
+})
+
+test('only the administrator can delegate and withdraw profile creation by verified email', async () => {
+  const ref = (db, who = 'guest') => doc(db, 'creators/' + address(who))
+  await assertFails(setDoc(ref(guest), { enabled: true }))
+  await assertFails(setDoc(ref(admin), { enabled: true, role: 'admin' }))
+  await assertFails(setDoc(ref(admin, 'MixedCase'), { enabled: true }))
+  await assertSucceeds(setDoc(ref(admin), { enabled: true }))
+  await assertSucceeds(getDocFromServer(ref(guest)))
+  await assertFails(getDocFromServer(ref(guest, owner)))
+  await assertFails(getDocsFromServer(collection(guest, 'creators')))
+  await assertSucceeds(getDocsFromServer(collection(admin, 'creators')))
+  const pid = randomUUID()
+  await assertSucceeds(upload(guest, { uid: 'guest', pid }))
+  await assertFails(getDocFromServer(doc(admin, pathOf(pid, 'guest'))))
+  await assertFails(upload(guest, { uid: owner }))
+  await assertFails(upload(user('guest', '200', 'google.com', false), { uid: 'guest' }))
+  await assertSucceeds(setDoc(ref(admin), { enabled: false }))
+  await assertFails(upload(guest, { uid: 'guest' }))
+  await assertSucceeds(upload(guest, { uid: 'guest', pid, generation: 2 }))
+})
+
+test('invitations are profile scoped, email targeted, non-enumerable and one use', async () => {
+  const pid = await seed()
+  const code = await issue(pid)
+  const unauthorized = user('stranger', '301')
+  const fetch = db => getDocFromServer(invitation(db, code))
+  await assertSucceeds(fetch(guest))
+  await assertSucceeds(fetch(admin))
+  await assertSucceeds(getDocFromServer(invitation(guest, token())))
+  await assertSucceeds(getDocFromServer(grant(guest, pid)))
+  await assertSucceeds(getDocFromServer(joined(guest, pid)))
+  for (const db of [anonymous, unauthorized, user('guest', '302', 'password'),
+    user('guest', '301', 'google.com', false)]) await assertFails(fetch(db))
+  const invites = db => collection(db, 'invites')
+  const scoped = db => query(invites(db), where('owner', '==', owner), where('profile', '==', pid))
+  await assertFails(getDocsFromServer(invites(admin)))
+  await assertFails(getDocsFromServer(invites(guest)))
+  await assertFails(getDocsFromServer(scoped(guest)))
+  await assertSucceeds(getDocsFromServer(scoped(admin)))
+  await assertFails(getDocFromServer(header(guest, pid)))
+  await assertFails(getDocsFromServer(collection(guest, pathOf(pid) + '/participants')))
+  await assertFails(redeem(unauthorized, pid, code, { uid: 'stranger' }))
+  for (const options of [
+    { participant: null }, { reverse: null }, { status: null },
+    { reverse: { owner: 'other' } }, { participant: { role: 'admin' } },
+    { participant: { changed: Timestamp.now() } }, { participant: { rights: ['VIEW', 'CREATE'] } },
+    { participant: { uid: owner } }, { participant: { payerId: actor } },
+    { participant: { email: address(owner) } }, { participant: { token: token() } }
+  ]) await assertFails(redeem(guest, pid, code, options))
+  await assertFails(redeem(guest, await seed(), code))
+  await assertFails(updateDoc(invitation(guest, code), { status: 'accepted' }))
+  await assertFails(updateDoc(invitation(guest, code), { status: 'rejected', by: 'guest' }))
+  await assertSucceeds(redeem(guest, pid, code))
+  await assertFails(redeem(guest, pid, code))
+  await assertFails(updateDoc(invitation(admin, code), { status: 'pending' }))
+  await assertFails(deleteDoc(invitation(admin, code)))
+  await assertSucceeds(getDocFromServer(header(guest, pid)))
+  await assertFails(getDocsFromServer(collection(guest, 'users/owner/ledgers')))
+  await assertSucceeds(getDocsFromServer(collection(guest, 'users/guest/joined')))
+  await assertFails(getDocFromServer(joined(admin, pid)))
+  await assertFails(setDoc(joined(guest, pid), { profile: pid, owner: 'other' }))
+})
+
+test('only fresh authorized invitations can be accepted, including after removal', async () => {
+  const pid = await seed()
+  const newcomer = user('newcomer', '401')
+  for (const changes of [{ owner: 'other' }, { by: 'guest' }, { profile: randomUUID() },
+    { email: address(owner) }, { email: 'Wrong@EXAMPLE.INVALID' }, { email: 'a@b/c.invalid' },
+    { status: 'accepted' }, { created: Timestamp.fromMillis(1) }, { rights: ['CREATE'] }]) {
+    await assertFails(setDoc(invitation(admin, token()), makeInvite(pid, changes)))
+  }
+  await assertFails(setDoc(invitation(admin, 'abcd'), makeInvite(pid)))
+  await assertFails(setDoc(invitation(guest, token()), makeInvite(pid, { by: 'guest', email: address('newcomer') })))
+  const expired = token()
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(invitation(ctx.firestore(), expired), makeInvite(pid, {
+      created: Timestamp.fromMillis(Date.now() - 25 * 3600 * 1000)
+    }))
+  })
+  await assertFails(redeem(guest, pid, expired))
+  const rejected = await issue(pid)
+  await assertFails(updateDoc(invitation(admin, rejected), { status: 'rejected' }))
+  await assertSucceeds(updateDoc(invitation(guest, rejected), { status: 'rejected' }))
+  await assertFails(redeem(guest, pid, rejected))
+  const withdrawn = await issue(pid)
+  await assertFails(updateDoc(invitation(guest, withdrawn), { status: 'revoked' }))
+  await assertSucceeds(updateDoc(invitation(admin, withdrawn), { status: 'revoked' }))
+  await assertFails(redeem(guest, pid, withdrawn))
+  const stale = await issue(pid)
+  const original = await share(pid, ['VIEW', 'INVITE'])
+  const outstanding = await issue(pid, 'newcomer', guest, 'guest')
+  await assertFails(redeem(guest, pid, stale))
+  await assertSucceeds(adjust(admin, pid, { active: false }))
+  await assertFails(redeem(newcomer, pid, outstanding, { uid: 'newcomer' }))
+  await assertFails(redeem(guest, pid, stale))
+  await assertFails(redeem(guest, pid, original))
+  await assertFails(adjust(guest, pid, { active: true }))
+  await assertFails(adjust(admin, pid, { active: true }))
+  await assertSucceeds(getDocFromServer(grant(guest, pid)))
+  await assertFails(getDocFromServer(header(guest, pid)))
+  await assertFails(getDocsFromServer(collection(guest, pathOf(pid) + '/rows')))
+  await assertFails(getDocsFromServer(collection(guest, pathOf(pid) + '/events')))
+  await assertFails(upload(guest, { pid, generation: 2 }))
+  const rejoin = await issue(pid)
+  await assertSucceeds(redeem(guest, pid, rejoin))
+  assert.deepEqual((await getDocFromServer(grant(guest, pid))).data().rights, ['VIEW'])
+  await assertSucceeds(adjust(guest, pid, { active: false }))
+  await assertFails(getDocFromServer(header(guest, pid)))
+})
+
+test('permission updates, removal and payer links enforce separate authority', async () => {
+  const member = { kind: 'members', id: expense.payerId,
+    fields: { name: 'M', nameRu: 'М', identityId: null, archivedAt: null } }
+  const archived = { ...member, id: randomUUID(), fields: { ...member.fields, archivedAt: 1 } }
+  const pid = await seed([member, archived])
+  const staff = user('staff', '502')
+  await share(pid, ['VIEW', 'PERMISSIONS', 'REMOVE', 'CREATE'], staff, 'staff')
+  await share(pid)
+  await assertFails(adjust(guest, pid, { rights: ['VIEW', 'CREATE'] }))
+  await assertFails(adjust(staff, pid, { rights: ['VIEW'] }, 'staff'))
+  await assertFails(adjust(staff, pid, { rights: ['VIEW', 'SETTINGS'] }))
+  await assertFails(adjust(admin, pid, { rights: ['VIEW', 'VIEW'] }))
+  await assertFails(adjust(admin, pid, { rights: ['OWNER'] }))
+  await assertFails(adjust(admin, pid, { rights: ['VIEW'], email: address('staff') }))
+  await assertFails(adjust(admin, pid, { rights: ['VIEW'], token: token() }))
+  await assertFails(adjust(admin, pid, { payerId: member.id, active: false }))
+  await assertFails(updateDoc(grant(admin, pid), { rights: ['VIEW', 'PERMISSIONS'] }))
+  await assertFails(deleteDoc(grant(admin, pid)))
+  await assertSucceeds(adjust(staff, pid, { rights: ['VIEW', 'CREATE'] }))
+  await assertFails(adjust(staff, pid, { payerId: member.id }))
+  await assertSucceeds(adjust(admin, pid, { rights: ['VIEW', 'SETTINGS'] }))
+  await assertFails(adjust(guest, pid, { payerId: randomUUID() }))
+  await assertFails(adjust(guest, pid, { payerId: archived.id }))
+  await assertSucceeds(adjust(guest, pid, { payerId: member.id }))
+  await assertSucceeds(adjust(admin, pid, { payerId: null }))
+  await assertFails(adjust(staff, pid, { rights: ['VIEW'] }))
+  await assertFails(adjust(staff, pid, { active: false }))
+  const pending = await issue(pid)
+  await assertSucceeds(updateDoc(invitation(staff, pending), { status: 'revoked' }))
+  await assertSucceeds(adjust(admin, pid, { rights: ['INVITE'] }))
+  await assertFails(setDoc(invitation(guest, token()), makeInvite(pid, { by: 'guest', email: address('other') })))
+  await assertSucceeds(adjust(admin, pid, { rights: [] }))
+  await assertFails(getDocsFromServer(collection(guest, pathOf(pid) + '/participants')))
+  await assertFails(getDocFromServer(header(guest, pid)))
+  await assertFails(getDocsFromServer(collection(guest, pathOf(pid) + '/events')))
+  await assertFails(upload(guest, { pid, generation: 2 }))
+  await assertSucceeds(adjust(staff, pid, { active: false }))
+})
+
+test('financial permissions are independent and a profile save cannot smuggle settings or ownership', async () => {
+  const pid = await seed()
+  await share(pid)
+  const category = { name: 'Cafe', nameRu: 'Кафе', icon: 'DINING', tint: 'DINING', kind: 'EXPENSE',
+    archivedAt: null, parentId: null }
+  const cases = [
+    ['ACCOUNTS', { kind: 'accounts', fields: wallet }],
+    ['CATEGORIES', { kind: 'categories', fields: category }],
+    ['CATEGORIES', { kind: 'favorites', fields: { categoryId: expense.categoryId, position: 1 } }],
+    ['SETTINGS', { kind: 'members', fields: { name: 'X', nameRu: 'X', identityId: null, archivedAt: null } }],
+    ['BUDGETS', { kind: 'budgets', fields: { categoryId: expense.categoryId, ...usd, amount: 2000 } }]
+  ]
+  const save = (generation, options) => upload(guest, { pid, by: 'guest', generation, ...options })
+  let generation = 2
+  await assertFails(save(generation))
+  for (const [right, row] of cases) {
+    await adjust(admin, pid, { rights: ['VIEW', 'CREATE'] })
+    await assertFails(save(generation, { rows: [row] }))
+    await adjust(admin, pid, { rights: ['VIEW', right] })
+    await assertFails(save(generation, { profile: { ownerId: randomUUID() } }))
+    await assertFails(save(generation, { profile: { deletedAt: 123 } }))
+    await assertFails(save(generation, { profile: { createdBy: randomUUID() } }))
+    if (right !== 'SETTINGS') await assertFails(save(generation, { profile: { name: 'Renamed' } }))
+    await assertSucceeds(save(generation++, {
+      rows: [row], profile: { updatedAt: 5, updatedBy: randomUUID(), revision: generation }
+    }))
+  }
+  await adjust(admin, pid, { rights: ['VIEW', 'SETTINGS'] })
+  await assertSucceeds(save(generation, { profile: { name: 'Changed' } }))
+  await adjust(admin, pid, { rights: ['CREATE', 'SETTINGS'] })
+  await assertFails(save(generation + 1, { profile: { name: 'Invisible' } }))
+  await assertFails(getDocFromServer(header(guest, pid)))
+})
+
+test('immutable history is required for every transaction and cannot be forged, amended or removed', async () => {
+  const pid = await seed()
+  const id = randomUUID()
+  const operation = randomUUID()
+  const row = { kind: 'entries', fields: expense, id }
+  const commit = changes => upload(admin, { pid, generation: 2, operation, rows: [{ ...row, ...changes }] })
+  await assertFails(commit({ overrides: { creator: 'guest' } }))
+  for (const event of [null, { actor: 'guest' }, { email: address('guest') }, { at: Timestamp.fromMillis(1) },
+    { after: {} }, { before: {} }, { generation: 1 }, { entry: randomUUID() },
+    { bypass: true }, { operation: randomUUID() }]) await assertFails(commit({ event }))
+  await assertSucceeds(commit({}))
+  const path = pathOf(pid) + '/events'
+  const first = doc(admin, path + '/' + operation + '_' + id)
+  const stored = (await assertSucceeds(getDocFromServer(first))).data()
+  assert.equal(stored.before, null)
+  assert.deepEqual(stored.after, transaction(pid, id))
+  await assertFails(updateDoc(first, { actor: 'other' }))
+  await assertFails(deleteDoc(first))
+  const forged = randomUUID()
+  await assertFails(setDoc(doc(admin, path + '/' + forged + '_' + id), {
+    ...stored, operation: forged, at: serverTimestamp()
+  }))
+  await assertFails(getDocsFromServer(collection(guest, path)))
+  const edit = (fields, overrides, event) => upload(admin, { pid, generation: 3, rows: [
+    { ...row, fields: { ...expense, revision: 2, ...fields }, before: stored.after, overrides, event }
+  ] })
+  await assertFails(edit({}, {}, { before: null }))
+  await assertFails(edit({}, {}, { before: { ...stored.after, amount: 2 } }))
+  await assertFails(edit({ revision: 1 }))
+  await assertFails(edit({ createdAt: 7 }))
+  await assertFails(edit({ createdBy: randomUUID() }))
+  await assertFails(edit({}, { creator: 'guest' }))
+  await assertFails(edit({ deletedAt: 45, amount: 2 }))
+  await assertFails(edit({}, { removed: true, data: {} }))
+  await assertSucceeds(edit({ amount: 1034 }))
+  const events = await assertSucceeds(getDocsFromServer(query(collection(admin, path), where('entry', '==', id))))
+  assert.equal(events.size, 2)
+  assert.deepEqual(events.docs.find(d => d.data().generation === 3).data().before, stored.after)
+})
+
+test('own and others transaction rights use immutable Firebase attribution independently of payer', async () => {
+  const pid = await seed()
+  const id = randomUUID()
+  await share(pid, ['VIEW', 'CREATE'])
+  const creation = (extra = {}) => upload(guest, { pid, generation: 2, by: 'guest',
+    rows: [{ kind: 'entries', fields: expense, id, ...extra }] })
+  await assertFails(creation({ overrides: { creator: owner } }))
+  await assertFails(creation({ fields: { ...expense, deletedAt: 1 } }))
+  await assertSucceeds(creation())
+  const otherId = randomUUID()
+  await assertSucceeds(upload(admin, { pid, generation: 3,
+    rows: [{ kind: 'entries', fields: expense, id: otherId }] }))
+  let generation = 4
+  for (const [which, creator, target, wrong] of [
+    [id, 'guest', 'OWN', 'OTHERS'], [otherId, owner, 'OTHERS', 'OWN']
+  ]) {
+    let before = transaction(pid, which)
+    for (const [verb, fields] of [
+      ['EDIT', { amount: 34, updatedBy: randomUUID() }], ['DELETE', { deletedAt: 7 }], ['RESTORE', { deletedAt: null }]
+    ]) {
+      const next = { ...before, ...fields, revision: before.revision + 1 }
+      const save = (data = next, author = creator) => upload(guest, { pid, generation, by: 'guest',
+        rows: [{ kind: 'entries', id: which, before, fields: data, overrides: { creator: author } }] })
+      await adjust(admin, pid, { rights: ['VIEW', verb + '_' + wrong] })
+      await assertFails(save())
+      await assertFails(save(next, creator === owner ? 'guest' : owner))
+      await adjust(admin, pid, { rights: ['VIEW', verb + '_' + target] })
+      if (verb !== 'EDIT') await assertFails(save({ ...next, note: 'Smuggled edit' }))
+      await assertSucceeds(save())
+      before = next
+      generation++
+    }
+  }
+  const events = await getDocsFromServer(collection(guest, pathOf(pid) + '/events'))
+  assert.equal(events.size, 8)
+  assert.equal(events.docs.filter(doc => doc.data().actor === 'guest').length, 7)
+})
+
+test('legacy owner rows without creator upgrade with protected attribution', async () => {
+  const pid = await seed()
+  const id = randomUUID()
+  const before = transaction(pid, id)
+  await env.withSecurityRulesDisabled(async ctx => {
+    const db = ctx.firestore()
+    const ref = header(db, pid)
+    const prior = (await getDocFromServer(ref)).data()
+    await updateDoc(ref, { format: 1, count: 2 })
+    await setDoc(doc(db, pathOf(pid) + '/rows/entries_' + id), {
+      generation: 1, operation: prior.operation, kind: 'entries', rowId: id, removed: false, data: before
+    })
+  })
+  await share(pid, ['VIEW', 'EDIT_OWN'])
+  const change = creator => upload(guest, { pid, by: 'guest', generation: 2,
+    rows: [{ kind: 'entries', id, fields: { ...expense, amount: 6, revision: 2 }, before, overrides: { creator } }] })
+  await assertFails(change('guest'))
+  await assertFails(change(owner))
+  await adjust(admin, pid, { rights: ['VIEW', 'EDIT_OTHERS'] })
+  await assertSucceeds(change(owner))
+})
+
+test('three entries, mixed financial rows and all events commit atomically for a delegate', async () => {
+  const pid = await seed()
+  await share(pid, ['VIEW', 'CREATE', 'EDIT_OWN', 'ACCOUNTS', 'BUDGETS'])
+  const rows = Array.from({ length: 3 }, () => ({ kind: 'entries', id: randomUUID(), fields: expense }))
+  const account = { kind: 'accounts', id: expense.accountId, fields: wallet }
+  const budget = { kind: 'budgets', fields: { categoryId: expense.categoryId, amount: 3000, ...usd } }
+  await assertSucceeds(upload(guest, { pid, generation: 2, by: 'guest', rows: [...rows, account, budget] }))
+  for (const change of [{ currency: 'EUR' }, { scale: 3 }, { createdAt: 9 }]) {
+    await assertFails(upload(guest, { pid, generation: 3, by: 'guest', head: { count: 6 },
+      rows: [{ ...account, fields: { ...wallet, revision: 2, ...change } }] }))
+  }
+  const edits = rows.map(row => ({
+    ...row, before: transaction(pid, row.id), fields: { ...expense, revision: 2, note: 'New' }
+  }))
+  await assertSucceeds(upload(guest, { pid, generation: 3, by: 'guest', head: { count: 6 },
+    rows: [...edits, { ...account, fields: { ...wallet, name: 'Wallet', revision: 2 } }] }))
+  assert.equal((await getDocsFromServer(collection(guest, pathOf(pid) + '/events'))).size, 6)
+})
+
+test('no financial row can be erased by a client removal marker', async () => {
+  const row = { kind: 'accounts', id: expense.accountId, fields: wallet }
+  const pid = await seed([row])
+  const overrides = { removed: true, data: {} }
+  await assertFails(upload(admin, { pid, generation: 2, rows: [{ ...row, overrides }] }))
+  for (const kind of ['accounts', 'members', 'budgets', 'categories', 'favorites', 'entries']) {
+    await assertFails(upload(admin, { pid, generation: 2, rows: [{ kind, overrides }] }))
+  }
+  assert.equal((await getDocFromServer(header(admin, pid))).data().generation, 1)
+})
+
+test('loss of VIEW disables all delegated authority except leaving with no stale rejoin', async () => {
+  const pid = await seed()
+  const staff = user('staff', '602')
+  await share(pid, [], staff, 'staff')
+  await share(pid, ['VIEW', 'INVITE', 'REMOVE', 'PERMISSIONS', 'SETTINGS'])
+  const pending = await issue(pid)
+  const byGuest = await issue(pid, 'newcomer', guest, 'guest')
+  await adjust(admin, pid, { rights: ['INVITE', 'REMOVE', 'PERMISSIONS', 'SETTINGS'] })
+  await assertFails(redeem(user('newcomer', '603'), pid, byGuest, { uid: 'newcomer' }))
+  await assertFails(adjust(guest, pid, { active: false }, 'staff'))
+  await assertFails(adjust(guest, pid, { rights: ['SETTINGS'] }, 'staff'))
+  await assertFails(adjust(guest, pid, { payerId: null }))
+  await assertFails(updateDoc(invitation(guest, byGuest), { status: 'revoked' }))
+  await assertFails(getDocFromServer(grant(guest, pid, 'staff')))
+  await assertFails(getDocsFromServer(collection(guest, pathOf(pid) + '/participants')))
+  await assertSucceeds(getDocFromServer(grant(guest, pid)))
+  await assertSucceeds(adjust(guest, pid, { active: false }))
+  await assertFails(redeem(guest, pid, pending))
+  await assertSucceeds(redeem(guest, pid, await issue(pid)))
 })

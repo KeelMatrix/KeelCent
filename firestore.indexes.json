@@ -1,6 +1,17 @@
 {
-  "indexes": [],
+  "indexes": [
+    {
+      "collectionGroup": "invites",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "owner", "order": "ASCENDING" },
+        { "fieldPath": "profile", "order": "ASCENDING" }
+      ]
+    }
+  ],
   "fieldOverrides": [
-    { "collectionGroup": "rows", "fieldPath": "data", "indexes": [] }
+    { "collectionGroup": "rows", "fieldPath": "data", "indexes": [] },
+    { "collectionGroup": "events", "fieldPath": "before", "indexes": [] },
+    { "collectionGroup": "events", "fieldPath": "after", "indexes": [] }
   ]
 }

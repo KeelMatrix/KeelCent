@@ -4,7 +4,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function google() {
       return request.auth != null
-        && request.auth.token.email_verified == true
+        && request.auth.token.email_verified == true && request.auth.token.email is string
         && request.auth.token.firebase.sign_in_provider == 'google.com'
         && request.auth.token.firebase.identities['google.com'].size() == 1
         && subject() is string && subject().size() > 0;
@@ -25,6 +25,168 @@ service cloud.firestore {
     // Provisioned by a trusted project operator. There is no client bootstrap or first-login grant.
     match /instance/administrator {
       allow get: if google() && resource.data.googleSubject == subject();
+    }
+
+
+    function email() {
+      return request.auth.token.email.lower();
+    }
+
+    function address(value) {
+      return value is string && value.size() <= 254 && value == value.lower()
+        && value.matches('[^\\s/@]+@[^\\s/@]+[.][^\\s/@]+');
+    }
+
+    function token(value) {
+      return value is string && value.matches('[0-9a-f]{64}');
+    }
+
+    function ledger(uid, pid) {
+      return /databases/$(database)/documents/users/$(uid)/ledgers/$(pid);
+    }
+
+    function grant(uid, pid, who) {
+      return /databases/$(database)/documents/users/$(uid)/ledgers/$(pid)/participants/$(who);
+    }
+
+    function joined(who, pid) {
+      return /databases/$(database)/documents/users/$(who)/joined/$(pid);
+    }
+
+    function invite(code) {
+      return /databases/$(database)/documents/invites/$(code);
+    }
+
+    function active(uid, pid, who) {
+      return exists(grant(uid, pid, who)) && get(grant(uid, pid, who)).data.active;
+    }
+
+    function allowed(uid, pid, who, anyOf) {
+      return uid == who || (active(uid, pid, who)
+        && get(grant(uid, pid, who)).data.rights.hasAll(['VIEW'])
+        && get(grant(uid, pid, who)).data.rights.hasAny(anyOf));
+    }
+
+    function can(uid, pid, anyOf) {
+      return allowed(uid, pid, request.auth.uid, anyOf);
+    }
+
+    function readable(uid, pid) {
+      return google() && can(uid, pid, ['VIEW']);
+    }
+
+    function mayCreate() {
+      let key = email();
+      let path = /databases/$(database)/documents/creators/$(key);
+      return admin() || (exists(path) && get(path).data.enabled);
+    }
+
+    match /creators/{key} {
+      allow get: if google() && (email() == key || admin());
+      allow list: if google() && admin();
+      allow create, update: if google() && admin() && address(key)
+        && request.resource.data.size() == 1 && request.resource.data.enabled is bool;
+    }
+
+    function inviteManager(d) {
+      return can(d.owner, d.profile, ['INVITE', 'REMOVE']);
+    }
+
+    function currentInvitation(d) {
+      return d.status == 'pending' && d.email == email() && d.owner != request.auth.uid
+        && request.time < d.created + duration.value(24, 'h')
+        && allowed(d.owner, d.profile, d.by, ['INVITE']);
+    }
+
+    function pending(d) {
+      return d.size() == 6 && d.status == 'pending' && d.by == request.auth.uid
+        && d.created == request.time && address(d.email) && d.email != email()
+        && uuid(d.profile) && d.owner is string && d.owner.matches('[^/]{1,128}')
+        && exists(ledger(d.owner, d.profile)) && can(d.owner, d.profile, ['INVITE']);
+    }
+
+    // Both directions are checked. Replaying an accepted token cannot reactivate a former member.
+    function accepted(d, code) {
+      let member = getAfter(grant(d.owner, d.profile, request.auth.uid)).data;
+      let reverse = getAfter(joined(request.auth.uid, d.profile)).data;
+      return currentInvitation(d) && member.active && member.token == code
+        && member.changed == request.time && reverse.owner == d.owner && reverse.profile == d.profile;
+    }
+
+    match /invites/{code} {
+      allow get: if google() && token(code) && (resource == null || resource.data.email == email()
+        || inviteManager(resource.data));
+      allow list: if google() && inviteManager(resource.data);
+      allow create: if google() && token(code) && pending(request.resource.data);
+      allow update: if google() && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && ((request.resource.data.status == 'revoked' && inviteManager(resource.data))
+          || (request.resource.data.status == 'rejected' && resource.data.email == email())
+          || (request.resource.data.status == 'accepted' && accepted(resource.data, code)));
+    }
+
+    match /users/{who}/joined/{pid} {
+      function joining(d) {
+        let participant = getAfter(grant(d.owner, pid, who)).data;
+        return d.size() == 2 && d.profile == pid && d.owner != who
+          && (resource == null || resource.data == d) && !existsAfter(ledger(who, pid))
+          && participant.active && participant.changed == request.time
+          && get(invite(participant.token)).data.status == 'pending'
+          && getAfter(invite(participant.token)).data.status == 'accepted';
+      }
+
+      allow get, list: if owner(who);
+      allow create, update: if owner(who) && joining(request.resource.data);
+    }
+
+    function rights(value) {
+      return value is list && value.size() == value.toSet().size()
+        && value.hasOnly(['VIEW','CREATE','EDIT_OWN','DELETE_OWN','RESTORE_OWN',
+            'EDIT_OTHERS','DELETE_OTHERS','RESTORE_OTHERS','ACCOUNTS','CATEGORIES',
+            'BUDGETS','SETTINGS','INVITE','REMOVE','PERMISSIONS','EXPORT','RECURRING']);
+    }
+
+    match /users/{uid}/ledgers/{pid}/participants/{who} {
+      function accepting(d) {
+        let prior = get(invite(d.token)).data;
+        return who == request.auth.uid && who != uid && d.size() == 9
+          && d.uid == who && d.owner == uid && d.profile == pid && d.email == email()
+          && d.active == true && d.rights == ['VIEW'] && d.payerId == null
+          && token(d.token) && prior.owner == uid && prior.profile == pid
+          && currentInvitation(prior) && getAfter(invite(d.token)).data.status == 'accepted'
+          && (resource == null || (!resource.data.active && prior.created > resource.data.changed));
+      }
+
+      // A delegate cannot modify a stronger role, grant rights they lack or edit their own rights.
+      function manages(required, after) {
+        let whoActs = request.auth.uid;
+        return whoActs != who && (whoActs == uid || (can(uid, pid, [required])
+          && get(grant(uid, pid, whoActs)).data.rights.hasAll(resource.data.rights)
+          && get(grant(uid, pid, whoActs)).data.rights.hasAll(after)));
+      }
+
+      function payer(id) {
+        let key = 'members_' + id;
+        let row = get(/databases/$(database)/documents/users/$(uid)/ledgers/$(pid)/rows/$(key)).data;
+        return uuid(id) && !row.removed && row.data.archivedAt == null && row.data.deletedAt == null;
+      }
+
+      function manage(d) {
+        let changed = d.diff(resource.data).affectedKeys();
+        return resource.data.active && (
+          (changed.hasOnly(['active', 'changed']) && d.active == false
+             && (request.auth.uid == who || manages('REMOVE', [])))
+          || (changed.hasOnly(['rights', 'changed']) && rights(d.rights)
+             && manages('PERMISSIONS', d.rights))
+          || (changed.hasOnly(['payerId', 'changed']) && can(uid, pid, ['SETTINGS'])
+             && (d.payerId == null || payer(d.payerId))));
+      }
+
+      allow get: if owner(who) || readable(uid, pid);
+      allow list: if readable(uid, pid);
+      allow create: if google() && request.resource.data.changed == request.time && accepting(request.resource.data);
+      allow update: if google() && request.resource.data.changed == request.time
+        && (resource.data.active ? manage(request.resource.data) : accepting(request.resource.data));
     }
 
     function uuid(value) {
@@ -93,49 +255,135 @@ service cloud.firestore {
 
     function payload(r, pid) {
       let d = r.data;
-      return d is map && r.removed is bool
-        && ((r.removed && r.kind != 'profiles' && d.size() == 0)
-            || (!r.removed && audit(d, r.rowId)
-                && ((r.kind == 'profiles' && d.size() == 11 && d.id == pid
-                        && label(d.name) && monetary(d) && uuid(d.ownerId))
-                    || (r.kind != 'profiles' && d.profileId == pid && child(r.kind, d)))));
+      return d is map && r.removed == false && audit(d, r.rowId)
+        && ((r.kind == 'profiles' && d.size() == 11 && d.id == pid
+              && label(d.name) && monetary(d) && uuid(d.ownerId))
+            || (r.kind != 'profiles' && d.profileId == pid && child(r.kind, d)));
     }
 
     match /users/{uid}/ledgers/{pid} {
+      function row(key) {
+        return /databases/$(database)/documents/users/$(uid)/ledgers/$(pid)/rows/$(key);
+      }
+
       function profileWritten(next) {
-        let key = 'profiles_' + pid;
-        let profile = getAfter(/databases/$(database)/documents/users/$(uid)/ledgers/$(pid)/rows/$(key)).data;
+        let profile = getAfter(row('profiles_' + pid)).data;
         return profile.generation == next.generation && profile.operation == next.operation
-          && profile.removed == false;
+          && !profile.removed;
       }
 
       function head(next) {
-        return uuid(pid) && next.size() == 6 && next.ownerId == uid && next.format is int && next.format == 1
+        return uuid(pid) && next.size() == 6 && next.ownerId == uid && next.format is int && next.format == 2
           && next.generation is int && next.count is int && next.count >= 1
           && uuid(next.operation) && next.updatedAt == request.time && profileWritten(next);
       }
 
-      allow get, list: if owner(uid);
-      allow create: if owner(uid) && admin() && request.resource.data.generation == 1 && head(request.resource.data);
-      allow update: if owner(uid) && resource.data.ownerId == uid
+      function writer() {
+        return readable(uid, pid) && can(uid, pid, ['CREATE','EDIT_OWN','DELETE_OWN','RESTORE_OWN',
+          'EDIT_OTHERS','DELETE_OTHERS','RESTORE_OTHERS','ACCOUNTS','CATEGORIES','BUDGETS','SETTINGS']);
+      }
+
+      allow get: if readable(uid, pid);
+      allow list: if owner(uid);
+      allow create: if owner(uid) && mayCreate() && !existsAfter(joined(uid, pid))
+        && request.resource.data.generation == 1 && head(request.resource.data);
+      allow update: if writer() && resource.data.ownerId == uid
         && request.resource.data.generation == resource.data.generation + 1
         && request.resource.data.operation != resource.data.operation && head(request.resource.data);
 
-      match /rows/{key} {
-        function inCommit(r) {
-          let path = /databases/$(database)/documents/users/$(uid)/ledgers/$(pid);
+      function inCommit(r) {
+        let path = ledger(uid, pid);
+        let next = getAfter(path).data;
+        return next.ownerId == uid && next.generation == r.generation && next.operation == r.operation
+          && (!exists(path) || get(path).data.generation < next.generation);
+      }
+
+      // The append-only event is authorized by the corresponding row in the same commit.
+      // A missing row before this commit means a new transaction.
+      match /events/{key} {
+        function history(e) {
+          let path = row('entries_' + e.entry);
           let next = getAfter(path).data;
-          return next.ownerId == uid && next.generation == r.generation && next.operation == r.operation
-            && (!exists(path) || get(path).data.generation < next.generation);
+          return e.size() == 8 && e.actor == request.auth.uid && e.email == email() && e.at == request.time
+            && uuid(e.entry) && key == e.operation + '_' + e.entry && inCommit(e)
+            && next.generation == e.generation && next.operation == e.operation
+            && e.after == next.data && e.before == (exists(path) ? get(path).data.data : null);
+        }
+        allow get, list: if readable(uid, pid);
+        allow create: if google() && history(request.resource.data);
+      }
+
+      match /rows/{key} {
+        function witnessed(r) {
+          let event = r.operation + '_' + r.rowId;
+          let path = /databases/$(database)/documents/users/$(uid)/ledgers/$(pid)/events/$(event);
+          return getAfter(path).data.at == request.time;
         }
 
-        allow get, list: if owner(uid) && exists(/databases/$(database)/documents/users/$(uid)/ledgers/$(pid));
-        allow create, update: if owner(uid) && request.resource.data.size() == 6
-          && request.resource.data.generation is int
-          && request.resource.data.kind in ['profiles','accounts','members','categories','entries','budgets','favorites']
-          && uuid(request.resource.data.rowId)
-          && key == request.resource.data.kind + '_' + request.resource.data.rowId
-          && inCommit(request.resource.data) && payload(request.resource.data, pid);
+        function immutable(d, prior) {
+          return d.createdBy == prior.createdBy && d.createdAt == prior.createdAt;
+        }
+
+        function deletionOnly(d, prior) {
+          return d.diff(prior).affectedKeys().hasOnly(['revision','updatedAt','updatedBy','deletedAt']);
+        }
+
+        function modifyEntry(r, prior) {
+          let mine = r.creator == request.auth.uid;
+          let d = r.data;
+          return !prior.removed && r.creator == prior.get('creator', uid)
+            && immutable(d, prior.data) && d.revision > prior.data.revision
+            && (prior.data.deletedAt != null
+              ? d.deletedAt == null && deletionOnly(d, prior.data)
+                && can(uid, pid, [mine ? 'RESTORE_OWN' : 'RESTORE_OTHERS'])
+              : d.deletedAt != null
+                ? deletionOnly(d, prior.data) && can(uid, pid, [mine ? 'DELETE_OWN' : 'DELETE_OTHERS'])
+                : can(uid, pid, [mine ? 'EDIT_OWN' : 'EDIT_OTHERS']));
+        }
+
+        function transaction(r) {
+          return r.size() == 7 && !r.removed && witnessed(r)
+            && (resource == null
+              ? r.creator == request.auth.uid && can(uid, pid, ['CREATE'])
+                && (r.data.deletedAt == null || request.auth.uid == uid)
+              : modifyEntry(r, resource.data));
+        }
+
+        function profileChange(d) {
+          return resource == null || (d.ownerId == resource.data.data.ownerId
+            && (owner(uid) || (d.deletedAt == resource.data.data.deletedAt
+               && (can(uid, pid, ['SETTINGS']) || d.diff(resource.data.data).affectedKeys()
+                    .hasOnly(['updatedAt','updatedBy','revision'])))));
+        }
+
+        function manageRow(r) {
+          return (r.kind == 'profiles' && profileChange(r.data))
+            || (r.kind == 'accounts' && can(uid, pid, ['ACCOUNTS']))
+            || (r.kind in ['categories','favorites'] && can(uid, pid, ['CATEGORIES']))
+            || (r.kind == 'members' && can(uid, pid, ['SETTINGS']))
+            || (r.kind == 'budgets' && can(uid, pid, ['BUDGETS']));
+        }
+
+        function stable(d, prior, kind) {
+          return immutable(d, prior)
+            && (kind != 'accounts' || (d.currency == prior.currency && d.scale == prior.scale))
+            && (kind != 'categories' || (d.kind == prior.kind && d.parentId == prior.parentId))
+            && (kind != 'members' || d.identityId == prior.identityId);
+        }
+
+        function otherRow(r) {
+          return r.size() == 6 && manageRow(r)
+            && (resource == null || (!resource.data.removed && stable(r.data, resource.data.data, r.kind)));
+        }
+
+        function write(r) {
+          return google() && r.generation is int && uuid(r.rowId)
+            && key == r.kind + '_' + r.rowId && inCommit(r) && payload(r, pid)
+            && (r.kind == 'entries' ? transaction(r) : otherRow(r));
+        }
+
+        allow get, list: if readable(uid, pid) && exists(ledger(uid, pid));
+        allow create, update: if write(request.resource.data);
       }
     }
   }

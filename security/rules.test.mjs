@@ -706,3 +706,16 @@ test('archival uses archivedAt and cannot be replaced by a financial tombstone',
   await assertSucceeds(upload(guest, { pid, by: 'guest', generation: 2,
     rows: [{ kind: 'accounts', fields: { ...wallet, archivedAt: 42 } }] }))
 })
+
+test('only an owner can stage and finish an initial ledger and completed profiles cannot be hidden', async () => {
+  const pid = randomUUID()
+  const head = { count: 2147483647 }
+  await assertFails(upload(admin, { pid, head: { count: 2147483648 } }))
+  await assertSucceeds(upload(admin, { pid, head }))
+  await assertSucceeds(upload(admin, { pid, generation: 2, head }))
+  await share(pid, ['VIEW', 'SETTINGS'])
+  await assertFails(upload(guest, { pid, by: 'guest', generation: 3 }))
+  await assertSucceeds(upload(admin, { pid, generation: 3 }))
+  await assertFails(upload(guest, { pid, by: 'guest', generation: 4, head }))
+  await assertFails(upload(admin, { pid, generation: 4, head }))
+})

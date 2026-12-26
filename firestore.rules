@@ -311,7 +311,10 @@ service cloud.firestore {
 
       function head(next) {
         return uuid(pid) && next.size() == 6 && next.ownerId == uid && next.format is int && next.format == 3
-          && next.generation is int && next.count is int && next.count >= 1
+          && next.generation is int && next.count is int && next.count >= 1 && next.count <= 2147483647
+          // Only an owner publishing a new profile may reserve the initial upload marker.
+          && (next.count != 2147483647 || (request.auth.uid == uid &&
+              (resource == null || resource.data.count == 2147483647)))
           && uuid(next.operation) && next.updatedAt == request.time && profileWritten(next);
       }
 
@@ -325,6 +328,7 @@ service cloud.firestore {
       allow create: if owner(uid) && mayCreate() && !existsAfter(joined(uid, pid))
         && request.resource.data.generation == 1 && head(request.resource.data);
       allow update: if writer() && resource.data.ownerId == uid
+        && (resource.data.count != 2147483647 || request.auth.uid == uid)
         && request.resource.data.generation == resource.data.generation + 1
         && request.resource.data.operation != resource.data.operation && head(request.resource.data);
 

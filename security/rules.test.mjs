@@ -655,3 +655,54 @@ test('rate provenance and budget versions require valid shapes and authorization
   await assertSucceeds(send(3, plan))
   await assertFails(send(4, { ...plan, fields: { ...fields, seriesId: randomUUID(), revision: 2 } }))
 })
+
+test('two simultaneous redemptions create exactly one membership and cannot be replayed', async () => {
+  const pid = await seed()
+  const code = await issue(pid)
+  const attempts = await Promise.allSettled([redeem(guest, pid, code), redeem(guest, pid, code)])
+  assert.equal(attempts.filter(it => it.status === 'fulfilled').length, 1)
+  assert.equal(attempts.find(it => it.status === 'rejected').reason.code, 'permission-denied')
+  await assertSucceeds(adjust(admin, pid, { active: false }))
+  await assertFails(redeem(guest, pid, code))
+  await assertFails(getDocFromServer(header(guest, pid)))
+})
+
+test('EXPORT cannot grant read access, writes, delegation or access to a second workspace', async () => {
+  const pid = await seed([{ kind: 'accounts', fields: wallet }])
+  const other = await seed()
+  await share(pid, ['VIEW', 'EXPORT'])
+  await assertSucceeds(getDocFromServer(header(guest, pid)))
+  await assertFails(getDocFromServer(header(guest, other)))
+  await assertFails(adjust(guest, pid, { rights: ['VIEW', 'ACCESS', 'PERMISSIONS'] }))
+  await assertFails(upload(guest, { pid, generation: 2, by: 'guest' }))
+  await assertSucceeds(adjust(admin, pid, { rights: ['EXPORT'] }))
+  await assertFails(getDocFromServer(header(guest, pid)))
+  for (const key of ['events', 'rows']) {
+    await assertFails(getDocsFromServer(collection(guest, pathOf(pid) + '/' + key)))
+  }
+})
+
+test('maximum planned metadata plus ordinary receipt batch fits rules access budgets', async () => {
+  const pid = await seed()
+  await share(pid, ['VIEW', 'CREATE', 'ACCOUNTS'])
+  const rows = Array.from({ length: 64 }, () => ({ kind: 'accounts', fields: wallet }))
+  for (let i = 0; i < 3; i++) rows.push({ kind: 'entries', fields: expense })
+  await assertSucceeds(upload(guest, { pid, by: 'guest', generation: 2, rows }))
+  assert.equal((await getDocsFromServer(collection(admin, pathOf(pid) + '/events'))).size, 3)
+})
+
+test('archival uses archivedAt and cannot be replaced by a financial tombstone', async () => {
+  const pid = await seed()
+  await share(pid, ['VIEW', 'ACCOUNTS', 'CATEGORIES', 'SETTINGS'])
+  for (const row of [
+    { kind: 'accounts', fields: wallet },
+    { kind: 'members', fields: { name: 'Guest', nameRu: 'Гость', identityId: null, archivedAt: null } },
+    { kind: 'categories', fields: { name: 'Meals', nameRu: 'Еда', kind: 'EXPENSE', parentId: null,
+      icon: 'DINING', tint: 'DINING', archivedAt: null } }
+  ]) {
+    await assertFails(upload(guest, { pid, by: 'guest', generation: 2,
+      rows: [{ ...row, fields: { ...row.fields, deletedAt: 42 } }] }))
+  }
+  await assertSucceeds(upload(guest, { pid, by: 'guest', generation: 2,
+    rows: [{ kind: 'accounts', fields: { ...wallet, archivedAt: 42 } }] }))
+})

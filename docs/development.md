@@ -29,7 +29,9 @@ Room uses KSP. Commit the schema JSON in `app/schemas` with every database chang
 | --- | --- |
 | Exact amounts, conversions, balances, budgets and history | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.data.*'` |
 | Persistence, integrity and populated schema upgrades | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.storage.*'` |
-| Account isolation, offline retry, lost acknowledgements and conflict recovery | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.cloud.*'` |
+| Account isolation, offline retry, lost acknowledgements and conflict recovery | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.cloud.SyncTest'` |
+| Invitation codes, Google email matching, expiration and single use | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.cloud.SharingTest'` |
+| QR round trips and unrelated payload rejection | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.ui.InvitationCodeTest'` |
 
 The file-backed Room tests use Robolectric and download Android API 34 libraries on the first run. Synchronization tests use a fake remote and independent databases. Host tests need no physical device, Firebase login or remote project. See the [ledger design](ledger.md) for schema changes and invariants.
 
@@ -73,7 +75,7 @@ npm --prefix security ci
 firebase emulators:exec --only firestore --project demo-keelcent "npm --prefix security test"
 ```
 
-This starts only the local Firestore service at `127.0.0.1:8088`. The [test suite](../security/rules.test.mjs) uses a disposable demo project, rejects non-loopback connections and seeds its own administrator. It exercises verified Google identities, denied access, invalid rows, privilege escalation, atomic commits and generation checks. No deployed backend or Android emulator is needed.
+This starts only the local Firestore service at `127.0.0.1:8088`. The [test suite](../security/rules.test.mjs) uses a disposable demo project, rejects non-loopback connections and seeds its own administrator. It covers verified Google identities, delegation, invitation replay, revoked access, permission escalation, payer and recorder attribution, immutable history and atomic commits. No deployed backend or Android emulator is needed.
 
 ## Optional independent development backend
 
@@ -93,7 +95,7 @@ If the Google Cloud project exists but Firebase activation failed, resolve the [
 
 ### 2. Deploy rules and indexes
 
-Run the local rule tests above. Review [firestore.rules](../firestore.rules) and [firestore.indexes.json](../firestore.indexes.json). The incremental query uses the single-field `generation` index. The `rows.data` payload is exempt from indexing. Deploy only to your verified development project.
+Run the local rule tests above. Review [firestore.rules](../firestore.rules) and [firestore.indexes.json](../firestore.indexes.json). Incremental sync uses the `generation` index. Sent invitations use the composite index on `owner` and `profile`. Row payloads and history snapshots are exempt from indexing. Deploy only to your verified development project and let indexes finish building before testing.
 
 ```sh
 firebase deploy --only "firestore:rules,firestore:indexes" --project PROJECT_ID
@@ -122,15 +124,35 @@ Use the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) with the G
 gcloud auth print-access-token | node security/admin.mjs PROJECT_ID
 ```
 
-The trusted bootstrap sets `instance/administrator.googleSubject`. The Android client cannot write this marker. The matching verified Google identity can create cloud profiles in its own UID path. Signing in alone grants no access to another user's ledger.
+The trusted bootstrap sets `instance/administrator.googleSubject`. The Android client cannot write this marker. The administrator can open **Sharing and invitations → Cloud profile creation**, check a verified Google email and grant or revoke creation rights. This grants no administrative powers or access to anyone else’s ledger. Revoking creation rights leaves existing ownership intact.
 
-### 5. Exercise two installations
+### 5. Test one account across two installations
 
 Use a phone with Google Play services. Sign in with the same administrator account in both variants. Relaunch each to check session persistence.
 
 1. In one variant, move a synthetic device profile into the signed-in workspace and verify it stays local. Separately confirm Link and upload. Confirm it arrives once in the other app with balances, quotes, budgets, archives and Trash intact. Edit a note on the second app and check the first app.
 2. Disconnect the device from the network. Record another expense. Stop the edited app with `adb -s SERIAL shell am force-stop --user USER_ID io.github.keelmatrix.keelcent.debug`, substituting the correct variant ID. Reopen offline and check the pending change. Reconnect and confirm the other app receives exactly one copy.
-3. Pause automatic sync in one variant. Edit the same transaction differently on both sides. Allow the online variant to finish syncing, then resume the paused one. Choose a version explicitly. Verify convergence and check the private local recovery copy. Repeat using the other choice.
+3. Pause automatic sync in one variant. Edit different transactions on the two sides and resume. Both changes should survive. Repeat with competing edits to the same transaction. Let the online variant finish syncing, then resume the paused one. Resolve the conflict, verify convergence and check the owner’s private local recovery copy.
 4. Sign out and switch accounts. Bound profiles should disappear, including recovery copies. Unbound device profiles reappear only when signed out. Sign back in with the original user and check the linked profile.
 
-For optional Codex integration, the [official Firebase plugin](https://firebase.google.com/docs/ai-assistance/mcp-server) includes MCP. Run `codex plugin marketplace add firebase/agent-skills` and `codex plugin add firebase@firebase`, then restart Codex in the directory containing `firebase.json`. Verify account and project before cloud operations.
+### 6. Test sharing with two Google accounts
+
+Keep the synthetic cloud profile open in **debug** as its owner. Switch **debug2** to a different verified Google account on the same backend. Sharing controls require a connection. Open **Sharing and invitations** from Settings or the signed-in setup screen if there are no profiles yet.
+
+1. In **debug**, choose **Invite a member** and enter the second account’s email. The app creates a single-use code valid for 24 hours. It sends no email. Try **Copy code**, **Share code** and **Share QR image** with a trusted destination. Android grants temporary read access to a single randomly named PNG in the private cache. Keep codes and QR images out of logs, issues and Git.
+2. In **debug2**, select **Join with a code or QR**. Paste the code or pick an image of the QR code. ZXing decodes the selected image on the device. Review and accept the invitation. Confirm that only the invited profile appears, the owner sees the member’s email, and the member can view records but cannot edit them. Try reusing the code. Use separate invitations to test declining and revoking.
+3. In **debug**, select the member, choose a preset or adjust individual permissions, then confirm **Save permissions**. Test the boundaries below. A delegated permission manager can change another member’s permissions only within their own grants. The owner retains permanent access.
+
+| Preset | Access |
+| --- | --- |
+| Viewer | Read the profile |
+| Contributor | Viewer plus creating transactions and editing, deleting or restoring their own |
+| Editor | Contributor plus editing, deleting or restoring transactions created by others |
+| Manager | All listed permissions, including member management and reserved permissions for future features |
+
+4. Give the member Contributor access and link an active payer. Record an expense in **debug2**, choose a different payer and check **Recorded by** and **Change history** on both sides. The authenticated recorder determines own-transaction rights. A payer is a financial label. Delete and restore the expense, then compare history. Older transactions may have unknown attribution. Competing local changes superseded during member conflict resolution stay marked in history while access remains.
+5. Sync pending edits first. Test **Remove member** and verify the member loses access after reconnecting. Invite them again with a fresh code, disable viewing and check **Profiles you joined → Leave**. Historical transactions remain with the owner. Sign out of each app and verify that neither account’s private profiles are visible.
+
+## Optional Codex integration
+
+The [official Firebase plugin](https://firebase.google.com/docs/ai-assistance/mcp-server) includes MCP. Run `codex plugin marketplace add firebase/agent-skills` and `codex plugin add firebase@firebase`, then restart Codex in the directory containing `firebase.json`. Verify account and project before cloud operations.

@@ -2,14 +2,14 @@
 
 ## Scope and safety
 
-Milestone 4 covers independent currencies, authentication and owner-only development cloud sync. Preserve Indigo, English and Russian, and the two development variants. Complete and test populated Room migrations before connecting sync. Use only the existing development project. Never enable billing, telemetry, production resources or CI/CD. Use isolated synthetic profiles and never inspect or upload private records for testing.
+Milestone 5 covers shared ledgers, invitations, least privilege, transaction history and record-level synchronization. Preserve Indigo, English and Russian, and the two development variants. Complete and test populated Room migrations before connecting sync. Use only the existing development project. Never enable billing, telemetry, production resources or CI/CD. Use isolated synthetic profiles and never inspect or upload private records for testing.
 
 **Standing rule for every milestone.** Once the user approves a milestone's scope, complete implementation, debugging, tests, documentation, validated commits, pushes and delivery autonomously. Make reasonable decisions independently and explain them transparently. Avoid intermediate approval checkpoints. Ask only for genuine blockers, necessary human actions or authorization beyond the agreed scope. Stop after delivering the verified milestone and await approval for the next one.
 
 * Fresh installs start without financial records. Keep sample ledgers in tests and development previews only. Preserve user interface preferences through upgrades. Never turn prototype examples into user records.
-* Preserve amounts in their original currency with exact fractional precision. Remove the fixed conversion and universal storage currency. No invented exchange rates. Keep transfers atomic, within one profile, and out of income and spending.
+* Preserve amounts in their original currency with exact fractional precision. No invented exchange rates. Keep transfers atomic, within one profile, and out of income and spending.
 * Preserve history through archival and recoverable transaction deletion. Treat changes to referenced records carefully. Never use destructive migration, clear application data or uninstall to make a test pass. Document schema versions, migrations and verified test commands as implementation progresses.
-* Wait for approval before Milestone 5 (sharing, permissions and transaction history). Automated rates, advanced budgets and recurrence belong to 6, analytics to 7, exports and backups to 8, hardening to 9 and private distribution to 10. Distinguish scheduled work from actual defects.
+* Wait for approval before Milestone 6. Automated rates, advanced budgets and recurrence belong to 6, analytics to 7, exports and backups to 8, hardening to 9 and private distribution to 10. Distinguish scheduled work from actual defects.
 
 * Start with the relevant files below. Avoid broad scans, sibling repositories, repeated equivalent commands and unrelated edits. Limit routine repository state checks to four commands. Use RTK where helpful, especially for noisy output, and bound fallback logs to relevant errors.
 * Use the installed Caveman skills when relevant for concise communication, review, commits and summaries. Never compress instructions, source or project configuration. Keep public docs platform-neutral. Present user-facing commands as one-liners.
@@ -27,7 +27,7 @@ Read `docs/development.md` for the portable toolchain, side-by-side APKs, device
 
 ## Ledger decisions
 
-Read `docs/ledger.md` before changing the schema, a currency or a financial invariant. Version 0.3.0 uses schema 4. Migration 1 → 2 adds the chronology index, 2 → 3 backfills historic fractional precision and adds manual conversions, and 3 → 4 adds account bindings. The migration tests open populated databases created from all three committed prior schemas.
+Read `docs/ledger.md` before changing the schema, a currency or a financial invariant. Version 0.4.0 uses schema 5. Upgrade 4 → 5 adds shared grants, pending writes and transaction history. Migration 1 → 2 adds the chronology index, 2 → 3 backfills historic fractional precision and adds manual conversions, and 3 → 4 adds account bindings. The migration tests open populated databases created from all four committed prior schemas.
 
 Keep original currency and precision per record. Preferences do not relabel earlier amounts. Keep budgets and account balances separated by currency and distinguish partial totals when a manual conversion is missing. Negative balances are valid. Confirm opening corrections. Require one active account and a local owner. A payer label grants no permissions. Include archived account balances and let restoration retain historical references. Retain Trash until a later approved retention policy.
 
@@ -38,7 +38,11 @@ Start under `app/src/main/java/io/github/keelmatrix/keelcent/`. Unit tests mirro
 * `data/Ledger.kt` defines profile snapshots, checked totals, UUID keys, transaction times and accounts. `data/MoneyUnit.kt` contains the SIX monetary registry and scale-aware parsing. `ui/CurrencyPicker.kt` and `ui/CurrencyConversion.kt` handle search, rate entry and converted amounts. A transfer can have two independently specified legs. Keep missing conversions explicit. `data/Finance.kt` supplies editable bilingual starter categories and validates references, amounts, transaction edits and restorations. `data/LedgerRepository.kt` defines the repository contract and typed mutations. Keep this package Android-independent.
 * `storage/Entities.kt` defines identities, the device actor, profiles, members, accounts, categories, entries, budgets and favorites. `storage/KeelDatabase.kt` declares Room and its DAO. `storage/LedgerStore.kt` maps SQL rows to domain snapshots and writes only changed children in one transaction. Resolve the actual profile and check its revision inside every write. Advance the parent revision for every child mutation. Collectors observe the parent and reuse unchanged snapshots.
 * `storage/SyncDao.kt` defines private UID bindings and durable synchronization checkpoints. Signed-out device profiles stay separate. A confirmed move binds a profile locally. Upload requires another explicit confirmation by an authorized user. Never infer access from a payer, an email address or a profile name.
+* `storage/Journal.kt` defines the 4 → 5 migration, event DAO, queued edits and local permission checks. A signed-in member uses an independent per-UID Room cache. Check the binding and the active UID before displaying or changing shared rows. Block revoked caches and retain rejected edits privately. Never copy them into an unlinked profile.
+* `cloud/Sharing.kt` defines rights and invitation types. `cloud/Collaboration.kt` issues and redeems invitations, manages participants and delegates creation. Enforce these actions again in `firestore.rules`. Instance administration alone grants no profile read access. Never infer recorder identity from a payer. Restrict all live tests to fresh fixtures.
+* `cloud/SyncGroup.kt` combines owned and joined profiles. `cloud/RecordMerge.kt` reconciles by record UUID and content against the acknowledged baseline. Include queued edits when competing changes cancel out locally. Only retire equivalent writes on confirmed convergence. Each Firestore commit carries up to three transaction events. Keep server receipts immutable and record previous and new values.
 * `cloud/CloudAuth.kt` handles Android Credential Manager and the Firebase session. `cloud/CloudSession.kt` owns server listeners, connectivity, retry, manual sync and the WorkManager worker. `cloud/SyncEngine.kt` reconciles generations, records pending attempts, applies validated snapshots atomically and preserves both sides of conflicts. `cloud/FirestoreRemote.kt` uses server reads and atomic writes. `cloud/RowCodec.kt` defines the wire format. Keep it aligned with rules, migrations and emulator fixtures.
+* `ui/Collaboration.kt` manages the member roster, invitations, payer links and permission editor. `ui/InvitationCode.kt` handles QR exchange. Restrict the FileProvider to the invitation cache in `res/xml/invitation_paths.xml`. `ui/EntryHistory.kt` presents transaction changes in both languages. Keep private data out of logs, clipboard diagnostics and screenshots.
 * `ui/CloudPanel.kt` exposes sign-in, local profile moves, cloud association, status, retry, pause, conflict review, switching and sign-out. Account changes reset navigation and editor state. Use per-user scoping in every repository access. Keep stale-edit checks on open forms.
 * Keep exported schemas under `app/schemas`. Increment the Room version on schema changes, retain older exports, register a migration and test existing populated ledgers. Never silence a missing migration by dropping data.
 * `data/HistoryFilter.kt` provides shared date, type, category, member and text search. Apply the same filters for chart drill-downs and History.
@@ -60,7 +64,7 @@ For entry parsing, keyboard boundaries and money formatting use `./gradlew :app:
 
 For file-backed SQLite tests use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.storage.LedgerStoreTest`. Robolectric uses a private temporary database and Android API 34 libraries. The first run downloads those artifacts. Keep each test isolated from user data.
 
-For two-installation simulation use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.cloud.SyncTest`. Coverage includes private moves, denied access, incremental pulls, lost acknowledgements, damaged downloads, concurrent errors and recovery copies. Use both configured clients under the respective variant directories to test sign-in. A checkout without them must still build for offline use.
+For two-installation simulation use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.cloud.SyncTest`. Coverage includes private moves, denied access, incremental pulls, independent offline entries, conflict resolution, multi-batch recovery, lost acknowledgements, damaged downloads and revocation. For collaboration checks run `./gradlew :app:testDebugUnitTest --tests '*SharingTest' --tests '*InvitationCodeTest' --tests '*EntryHistoryTest'`. Use both configured clients under the respective variant directories to test sign-in. A checkout without them must still build for offline use.
 
 For rules use `npm --prefix security ci --ignore-scripts --no-audit --no-fund`, then `firebase emulators:exec --only firestore --project demo-keelcent "npm --prefix security test"`. The fixture requires a loopback Firestore emulator. Never point the test runner at live data. Verify deployed rules and field exemptions against the intended project separately.
 
@@ -84,9 +88,11 @@ Use an isolated test profile and synthetic records on the authorized device. Ver
 The instrumentation classes under `app/src/androidTest/java/io/github/keelmatrix/keelcent/cloud/` skip live operations without arguments. Do not run `connectedAndroidTest` on a populated device. Use explicit installs to retain app data and to select the intended device. Do not continue if the device owner has an open, unsaved edit. Each instrumentation invocation restarts the target process.
 
 * Build separately with `./gradlew :app:assembleDebugAndroidTest` and `./gradlew -PdeviceVariant=debug2 :app:assembleDebug2AndroidTest`. Install each test APK alongside its matching signed development build using `adb -s SERIAL install --user USER_ID -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`. Replace both instances of debug for debug2.
-* `DeviceUpgradeTest#legacyLedger` uses `-e legacyFixture FIXTURE_NAME` only on debug2 with the known synthetic 0.2.0 acceptance ledger. It checks SQL predicates for the original balances, movements and budget, schema 4 and absence of a binding. Never substitute a personal profile. `DeviceUpgradeTest#persistedGoogleSession` with `-e checkSession true` verifies the persisted Google session without printing user details.
+* `DeviceUpgradeTest#legacyLedger` uses `-e legacyFixture FIXTURE_NAME` only on debug2 with the known synthetic 0.2.0 acceptance ledger. It checks SQL predicates for the original balances, movements and budget, schema 5 and absence of a binding. Never substitute a personal profile. `DeviceUpgradeTest#persistedGoogleSession` with `-e checkSession true` verifies the persisted Google session without printing user details.
 * The independent device test uses a disposable synthetic database and an in-process transport. Run `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.DeviceOfflineTest io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Verify conversion gaps and the pending revision after reopening the database. Repeat with debug2. For visual changes, render `MultiHome`, `ForeignExpense` and `MultiReport` with the Android CLI to inspect the partial totals, third-currency entry and report drill-downs.
-* For the live sync exercise, ask the owner to sign in on both variants. Each test case requires the exact configured development project, a fresh name matching `M4-validation-[0-9a-f]{16}` and an isolated Room file. A successful run creates one real synthetic cloud profile. No live data is cleared. The signout phase signs out debug2 only.
+### Same-user regression protocol
+
+* For the same-user sync exercise, ask the owner to sign in on both variants. Each test case requires the exact configured development project, a fresh name matching `M4-validation-[0-9a-f]{16}` and an isolated Room file. A successful run creates one real synthetic cloud profile. No live data is cleared. The signout phase signs out debug2 only.
 * Use `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.DeviceSyncTest -e phase seed -e profile FIXTURE -e project PROJECT_ID io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Capture the synthetic M4_ID. On subsequent invocations insert `-e id M4_ID` before the runner, replace the phase and select the package below. Stop at the first failed assertion.
 
 | Phase in order | Variant | Assertion |
@@ -102,5 +108,30 @@ The instrumentation classes under `app/src/androidTest/java/io/github/keelmatrix
 | signout, signedout | debug2 | Verify session removal and hidden records after restart |
 
 The automatic test uses two simultaneous instrumentation processes. Enable automatic sync in both variants beforehand. Both sessions observe the same isolated development profile. They send the test expense from EUR 8.25 to EUR 9.25 and back to EUR 8.25 with no call to manual sync. A scoped transport filters the server headers and rejects foreign profile IDs. The test records retry scheduling without waking a worker in the user's normal database.
+
+### Two-account collaboration protocol
+
+Use a new synthetic profile for each run. Sign in to **debug** as the instance owner and **debug2** as a different verified Google user. The owner and the recipient must use the same authorized development project. Verify the relationship with the test harness without printing either identity. Each phase runs against a named, isolated test database. Keep both normal app databases intact.
+
+Start with `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.DeviceSharingTest -e phase seed -e profile FIXTURE -e project PROJECT_ID io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Replace FIXTURE with a unique name matching `M5-validation-[0-9a-f]{16}`. Capture M5_ID locally. For subsequent invocations add `-e id M5_ID` before the runner, change the phase and use the corresponding variant's test package. Stop on any failure.
+
+| Phase | Variant | Expected result |
+| --- | --- | --- |
+| seed | debug | Upload a fresh isolated profile with one expense |
+| recipient | debug2 | Verify the second identity and relay the address privately to debug |
+| invite | debug | Issue the code for that address and relay it privately to debug2 |
+| accept | debug2 | Redeem once, confirm read-only access and reject a forbidden expense |
+| grant | debug | Grant transaction rights and link the test payer |
+| offline | debug2 | Create and edit a queued expense offline |
+| parallel | debug | Record a different expense independently |
+| resume | debug2 | Reopen, merge, confirm USD 92.75 and stage a conflicting edit |
+| clash | debug | Edit the same record |
+| resolve | debug2 | Choose the server edit, delete, restore and stage a pending change |
+| downgrade | debug | Check five receipts and revoke write access |
+| pending | debug2 | Verify the queued edit survives denial |
+| remove | debug | Confirm USD 92.50 and remove the participant |
+| denied | debug2 | Confirm server denial and blocked cache with pending work retained |
+
+After recipient and invite, pipe the originating app’s private `files/FIXTURE.out` to the other app’s `files/FIXTURE.in`. For a single authorized device, use `adb -s SERIAL exec-out run-as SOURCE_PACKAGE cat files/FIXTURE.out | adb -s SERIAL shell -T "run-as TARGET_PACKAGE sh -c 'cat > files/FIXTURE.in'"`. Use the application packages without the test suffix and swap direction for the second transfer. Check both exit codes. Do not display or save the contents. The harness consumes and removes the relay files. Confirm that regular app controls respond to rights changes and that the member’s screen loses the profile after removal. Leave the isolated cloud fixture with its owner.
 
 Keep this file current with the source map, interaction contracts and verified commands as the project evolves.

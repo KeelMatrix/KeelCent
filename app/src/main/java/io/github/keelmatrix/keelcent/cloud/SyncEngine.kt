@@ -95,6 +95,22 @@ class SyncEngine(
         if (head != null && head.operation == binding.pendingToken && generation == binding.generation + 1) {
             binding = acknowledge(binding, head)
         }
+        // Another writer may already have advanced the header after a lost response.
+        // Only our immutable receipts can confirm that intermediate generation.
+        if (remote.journaled && binding.pendingToken != null && generation > binding.generation + 1 &&
+            !binding.attemptedEvents.isNullOrBlank()) {
+            val token = checkNotNull(binding.pendingToken)
+            val next = binding.generation + 1
+            val receipts = remote.events(id, binding.historyCursor, next)
+            val expected = binding.attemptedEvents.orEmpty().split(',').map(String::toLong).toSet()
+            val sent = db.journal().pending(id).filter { it.seq in expected }
+            if (sent.size == expected.size && sent.all { event ->
+                    receipts.any { it.actor == uid && it.generation == next &&
+                        it.eventId == "${token}_${event.entryId}" && it.afterJson.fields() == event.afterJson.fields() }
+                }) {
+                binding = acknowledge(binding, requireNotNull(head).copy(operation = token, generation = next), receipts)
+            }
+        }
         val dirty = snapshot.row.audit.revision != binding.acknowledged
         if (head != null && generation > binding.generation) {
             val server = if (dirty) download(id, head) else {
@@ -104,14 +120,15 @@ class SyncEngine(
                 rows.snapshot(id)
             }
             val log = remote.events(id, binding.historyCursor, generation)
-            val merge = if (dirty) mergeRows(snapshot.records(), server.records(), binding.baseline()) else null
+            val incoming = server.records()
+            val merge = if (dirty) mergeRows(snapshot.records(), incoming, binding.baseline(), queued(id)) else null
             var conflicts = merge?.conflicting.orEmpty()
             val candidate = if (merge == null) server else try {
                 merge.rows.snapshot(id)
             } catch (_: IllegalArgumentException) {
                 // Cross-record incompatibilities (e.g. two archives of the last accounts)
                 // must never replace the valid local ledger.
-                conflicts = merge.rows.keys.filterTo(mutableSetOf()) { merge.rows[it] != server.records()[it] }
+                conflicts = merge.rows.keys.filterTo(mutableSetOf()) { merge.rows[it] != incoming[it] }
                 null
             }
             db.withTransaction {
@@ -120,6 +137,7 @@ class SyncEngine(
                     if (binding.conflictAt != generation) links.put(binding.copy(conflictAt = generation))
                 } else {
                     log.forEach { db.journal().add(it) }
+                    merge?.retireConverged(id)
                     val applied = candidate.after(snapshot)
                     install(applied, snapshot)
                     val accepted = binding.accepted(head, server)
@@ -185,8 +203,15 @@ class SyncEngine(
         check(links.profile(binding.profileId)?.audit?.revision == snapshot.row.audit.revision)
     }
 
-    private suspend fun acknowledge(binding: Binding, head: Head): Binding {
-        val events = remote.events(binding.profileId, binding.historyCursor, head.generation)
+    private suspend fun queued(id: String): Set<String> =
+        db.journal().pending(id).mapTo(mutableSetOf()) { "entries_${it.entryId}" }
+
+    private suspend fun Merge.retireConverged(id: String) {
+        for (key in converged) db.journal().supersede(id, key.removePrefix("entries_"))
+    }
+
+    private suspend fun acknowledge(binding: Binding, head: Head, received: List<LedgerEvent>? = null): Binding {
+        val events = received ?: remote.events(binding.profileId, binding.historyCursor, head.generation)
         return db.withTransaction {
             check(active() && binding.uid == uid && binding == links.binding(binding.profileId))
             check(head.operation == binding.pendingToken && head.generation == binding.generation + 1)
@@ -221,7 +246,9 @@ class SyncEngine(
             requireUnchanged(original, local)
             check(local.row.audit.revision == conflict.local.revision)
             val incoming = server.records()
-            val combined = mergeRows(local.records(), incoming, original.baseline()).rows.toMutableMap()
+            val merge = mergeRows(local.records(), incoming, original.baseline(), queued(id))
+            merge.retireConverged(id)
+            val combined = merge.rows.toMutableMap()
             events.forEach { db.journal().add(it) }
             for (key in conflict.keys) {
                 val old = incoming[key]

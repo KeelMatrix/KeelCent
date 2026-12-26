@@ -27,16 +27,26 @@ internal fun Fields.modifiedSince(prior: String?): Boolean {
 internal fun Records.fingerprints() = mapValues { it.value.fingerprint() }
 internal fun Map<String, String>.encoded() = entries.joinToString("\n") { (key, value) -> "$key:$value" }
 
-internal data class Merge(val rows: Records, val conflicting: Set<String>)
+internal data class Merge(val rows: Records, val conflicting: Set<String>, val converged: Set<String>)
 
 /** A profile is also the change counter. Ignore audit-only changes to it. */
-internal fun mergeRows(local: Records, cloud: Records, baseline: Map<String, String>): Merge {
+internal fun mergeRows(
+    local: Records, cloud: Records, baseline: Map<String, String>, queued: Set<String> = emptySet()
+): Merge {
     val result = cloud.toMutableMap()
     val conflicts = mutableSetOf<String>()
+    val converged = mutableSetOf<String>()
     for ((key, localRow) in local) {
         val server = cloud[key]
-        if (localRow.content() == server?.content() || !localRow.modifiedSince(baseline[key])) continue
-        if (server?.modifiedSince(baseline[key]) ?: (key in baseline)) conflicts += key
+        val changed = server?.modifiedSince(baseline[key]) ?: (key in baseline)
+        if (localRow.content() == server?.content()) {
+            if (key in queued && changed) converged += key
+            continue
+        }
+        // An offline edit followed by a revert still has queued receipts. Never replay
+        // that sequence on top of another person's incompatible edit without asking.
+        if (key !in queued && !localRow.modifiedSince(baseline[key])) continue
+        if (changed) conflicts += key
         result[key] = localRow
     }
     // Two simultaneous limits for the same category cannot both be active.
@@ -51,7 +61,7 @@ internal fun mergeRows(local: Records, cloud: Records, baseline: Map<String, Str
             conflicts += canonical.key
         }
     }
-    return Merge(result, conflicts)
+    return Merge(result, conflicts, converged)
 }
 
 internal fun Binding.withGrant(grant: Participant?): Binding {

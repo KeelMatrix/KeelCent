@@ -230,6 +230,120 @@ class SyncTest {
     )
 
     @Test
+    fun identicalConcurrentEditsRetireLocalQueueWithoutDuplicateCommit() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val id = paired()
+        val entry = a.profile(id).entries.single()
+        val edit = Change.Save(entry.copy(amount = 750L, quotes = mapOf(MoneyUnit.USD to Quote(900L, "1.2"))))
+        a.update(id, edit)
+        b.update(id, edit)
+        a.sync()
+        val accepted = remote.heads().getValue(id)
+        assertEquals(1, b.db.journal().pending(id).size)
+        b.sync()
+        b.restart()
+        b.sync()
+        a.sync()
+        assertEquals(accepted, remote.heads().getValue(id))
+        assertEquals(2, remote.commits.size)
+        for (device in listOf(a, b)) {
+            assertTrue(device.db.journal().pending(id).isEmpty())
+            val profile = device.profile(id)
+            assertEquals(9_100L, profile.balances.getValue(MoneyUnit.USD))
+            assertEquals(profile.revision, device.db.sync().binding(id)?.acknowledged)
+            val receipts = device.db.journal().history(id, entry.id).first().filter { it.generation > 0L }
+            assertEquals(2, receipts.size)
+            assertEquals(1, receipts.count { it.afterJson.fields()["amount"] == 750L })
+        }
+    }
+
+    @Test
+    fun localReversionStillConflictsWithDifferentRemoteEdit() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val id = paired()
+        val original = a.profile(id).entries.single()
+        a.update(id, Change.Save(original.copy(note = LocalName("New server text"))))
+        val draft = b.update(id, Change.Save(original.copy(note = LocalName("Draft"))))
+        b.update(id, Change.Save(draft.entries.single().copy(note = original.note)))
+        b.restart()
+        a.sync()
+        val remoteVersion = remote.heads()
+        val conflict = b.engine.sync().single()
+        assertEquals(setOf("entries_" + original.id), conflict.keys)
+        assertEquals(original.note, conflict.local.entries.single().note)
+        assertEquals("New server text", conflict.remote.entries.single().note.en)
+        assertEquals(original.note, b.profile(id).entries.single().note)
+        assertEquals(2, b.db.journal().pending(id).size)
+        assertEquals(remoteVersion, remote.heads())
+        b.engine.resolve(conflict, keepLocal = true)
+        b.sync()
+        a.sync()
+        assertEquals(original.note, a.profile(id).entries.single().note)
+        assertEquals(original.note, b.profile(id).entries.single().note)
+        assertTrue(b.db.journal().pending(id).isEmpty())
+    }
+
+    @Test
+    fun peerEditAfterLostResponseUsesConfirmedIntermediateReceipt() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val id = paired()
+        val entry = a.profile(id).entries.single()
+        a.update(id, Change.Save(entry.copy(note = LocalName("Accepted first"))))
+        remote.dropNextAck = true
+        assertTrue(runCatching { a.sync() }.exceptionOrNull() is IOException)
+        b.sync()
+        b.update(id, Change.Save(b.profile(id).entries.single().copy(note = LocalName("Later change"))))
+        b.sync()
+        a.restart()
+        a.sync()
+        assertEquals("Later change", a.profile(id).entries.single().note.en)
+        assertEquals(3, remote.commits.size)
+        assertTrue(a.db.journal().pending(id).isEmpty())
+        assertEquals(3, a.db.journal().history(id, entry.id).first().count { it.generation > 0 })
+    }
+
+    @Test
+    fun lostFirstBatchResponseResumesRemainingEntriesExactlyOnce() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val id = paired()
+        val first = a.profile(id).entries.single()
+        for (index in 1..8) {
+            a.update(id, Change.Save(first.extra("Queued $index", 100L + index)))
+        }
+        val queued = a.db.journal().pending(id).map { it.entryId }
+        assertEquals(8, queued.distinct().size)
+        remote.dropNextAck = true
+        assertTrue(runCatching { a.engine.sync() }.exceptionOrNull() is IOException)
+        assertFalse(remote.dropNextAck)
+        assertEquals(2, remote.commits.size)
+        assertEquals(queued, a.db.journal().pending(id).map { it.entryId })
+        a.restart()
+        b.sync()
+        val partial = b.profile(id)
+        assertEquals(queued.take(3).toSet(), partial.entries.map { it.id }.toSet() - first.id)
+        assertEquals(8_944L, partial.balances.getValue(MoneyUnit.USD))
+        a.sync()
+        b.restart()
+        b.sync()
+        a.sync()
+        assertEquals(listOf(3, 3, 2), remote.commits.drop(1).map { keys -> keys.count { it.startsWith("entries_") } })
+        val receipts = remote.events(id, 1L, remote.heads().getValue(id).generation)
+        assertEquals(8, receipts.size)
+        assertEquals(queued.toSet(), receipts.map { it.entryId }.toSet())
+        for (device in listOf(a, b)) {
+            val profile = device.profile(id)
+            assertEquals(9, profile.entries.size)
+            assertEquals(8_414L, profile.balances.getValue(MoneyUnit.USD))
+            assertTrue(device.db.journal().pending(id).isEmpty())
+            for (entryId in queued) {
+                val history = device.db.journal().history(id, entryId).first()
+                assertTrue(history.single().generation > 0)
+                assertNull(history.single().beforeJson)
+            }
+        }
+    }
+
+    @Test
     fun concurrentEditsToDifferentRowsAndAdditionsMergeWithBothTransferLegs() = runBlocking(Dispatchers.IO) {
         remote.journaled = true
         val id = paired()
@@ -566,7 +680,7 @@ private class RecordingRemote : Remote {
             check(entries.size <= 3)
             for ((key, data) in entries) {
                 val before = records[id]?.get(key)?.second
-                history += LedgerEvent(UUID.randomUUID().toString(), id, key.removePrefix("entries_"),
+                history += LedgerEvent("${operation}_${key.removePrefix("entries_")}", id, key.removePrefix("entries_"),
                     uid, "", next.generation, before?.json(), data.json(), next.generation)
             }
         }

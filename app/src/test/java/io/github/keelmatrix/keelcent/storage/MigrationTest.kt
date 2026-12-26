@@ -2,6 +2,8 @@ package io.github.keelmatrix.keelcent.storage
 
 import android.content.Context
 import io.github.keelmatrix.keelcent.data.MoneyUnit
+import io.github.keelmatrix.keelcent.data.occurrenceId
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -33,6 +35,9 @@ class MigrationTest {
     @Test
     fun migrateVersionFiveWithGrantAndJournal() = migrate(5, MoneyUnit.USD)
 
+    @Test
+    fun migrateVersionSixWithScheduleAndSkip() = migrate(6, MoneyUnit.USD)
+
     private fun migrate(version: Int, unit: MoneyUnit) = runBlocking(Dispatchers.IO) {
         val context: Context = RuntimeEnvironment.getApplication()
         val file = "migrate.db"
@@ -53,7 +58,7 @@ class MigrationTest {
                 sql.execSQL("INSERT INTO identities VALUES ('me',NULL,$meta)")
                 sql.execSQL("INSERT INTO local_actor VALUES (1,'me')")
                 val scale = if (version >= 3) "${unit.scale}," else ""
-                val quote = if (version >= 3) "${unit.scale},''," else ""
+                val quote = if (version >= 3) "${unit.scale},''," + (if (version >= 6) "NULL,NULL," else "") else ""
                 sql.execSQL("INSERT INTO profiles VALUES ('p','Travel','${unit.name}','me',${scale}$meta)")
                 sql.execSQL("INSERT INTO members VALUES ('m','p','Me','Я','me',NULL,$meta)")
                 sql.execSQL("INSERT INTO accounts VALUES ('a','p','Cash',1000,'${unit.name}',NULL,${scale}$meta)")
@@ -69,19 +74,30 @@ class MigrationTest {
                 if (version == 4) {
                     sql.execSQL("INSERT INTO bindings VALUES ('p','owner',1,5,0,'stamps','token',1,'attempt',10,NULL)")
                 }
-                if (version == 5) {
+                if (version >= 5) {
                     sql.execSQL("""INSERT INTO bindings(profileId,uid,linked,generation,acknowledged,stamps,
                         attempted,attemptedStamps,sharedOwner,rights,grantVersion,historyCursor)
                         VALUES ('p','owner',1,7,0,'base',0,'','another','VIEW,CREATE',42,7)""")
                     sql.execSQL("""INSERT INTO journal(eventId,profileId,entryId,actor,label,at,afterJson,generation)
                         VALUES ('event','p','e','owner','',5,'{}',0)""")
                 }
+                if (version >= 6) {
+                    sql.execSQL("""INSERT INTO schedules VALUES (
+                        'schedule','p','EXPENSE',250,'USD',2,'c','a','m',19998,0,'UTC','Rent','',
+                        'DAILY',1,'','',NULL,3,0,19998,$meta)""")
+                    val skipped = occurrenceId("schedule", LocalDate.ofEpochDay(19999))
+                    sql.execSQL("INSERT INTO skips VALUES ('$skipped','p','schedule',19999,$meta)")
+                }
                 sql.version = version
             }
             val db = KeelDatabase.open(context, file)
             try {
                 val profile = LedgerStore(db, if (version >= 4) "owner" else null).profiles.first().single()
-                assertEquals(0, profile.schedules.size + profile.plans.size + profile.skips.size)
+                if (version == 6) {
+                    assertEquals(profile.schedules.single().id, profile.skips.single().scheduleId)
+                    assertEquals(LocalDate.ofEpochDay(19999), profile.skips.single().date)
+                } else assertEquals(0, profile.schedules.size + profile.plans.size + profile.skips.size)
+                assertEquals(false, db.restores().duplicate("owner", "unseen"))
                 assertEquals(unit, profile.unit)
                 assertEquals(unit, profile.accounts.single().unit)
                 assertEquals(if (version == 3) MoneyUnit.JPY else unit, profile.entries.single().unit)
@@ -94,7 +110,7 @@ class MigrationTest {
                     assertEquals(Binding("p", "owner", true, 5, 0, "stamps", "token", 1, "attempt", 10),
                         db.sync().binding("p"))
                     assertEquals(emptyList<LedgerEvent>(), db.journal().pending("p"))
-                } else if (version == 5) {
+                } else if (version >= 5) {
                     assertEquals("another", profile.ownerUid)
                     assertEquals(42L, db.sync().binding("p")?.grantVersion)
                     assertEquals(7L, db.sync().binding("p")?.historyCursor)
@@ -108,7 +124,7 @@ class MigrationTest {
                 assertEquals(mapOf(unit to 875L), profile.balances)
                 assertEquals("Tea", profile.entries.single().note.en)
                 assertEquals(profile.members.single().id, profile.entries.single().memberId)
-                assertEquals(6, db.openHelper.readableDatabase.version)
+                assertEquals(7, db.openHelper.readableDatabase.version)
             } finally {
                 db.close()
             }

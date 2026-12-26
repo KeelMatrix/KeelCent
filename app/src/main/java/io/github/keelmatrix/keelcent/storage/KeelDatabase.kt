@@ -8,20 +8,23 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [IdentityRow::class, ActorRow::class, ProfileRow::class, MemberRow::class,
         AccountRow::class, CategoryRow::class, EntryRow::class, BudgetRow::class, FavoriteRow::class,
-        Binding::class, LedgerEvent::class, ScheduleRow::class, SkipRow::class, PlanRow::class],
-    version = 6, exportSchema = true
+        Binding::class, LedgerEvent::class, ScheduleRow::class, SkipRow::class, PlanRow::class,
+        RestoreReceipt::class],
+    version = 7, exportSchema = true
 )
 abstract class KeelDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
     abstract fun sync(): SyncDao
     abstract fun journal(): JournalDao
+    abstract fun restores(): RestoreDao
 
     companion object {
         @Volatile private var instance: KeelDatabase? = null
 
         fun open(context: Context, name: String): KeelDatabase =
             Room.databaseBuilder(context.applicationContext, KeelDatabase::class.java, name)
-                .addMigrations(chronologyIndex, multiCurrency, syncMigration, collaborationMigration, planningMigration)
+                .addMigrations(chronologyIndex, multiCurrency, syncMigration, collaborationMigration,
+                    planningMigration, restoreMigration)
                 .build()
 
         private val chronologyIndex = object : Migration(1, 2) {

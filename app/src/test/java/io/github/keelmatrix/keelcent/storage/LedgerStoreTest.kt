@@ -76,6 +76,8 @@ class LedgerStoreTest {
         assertEquals(actor, row.audit.createdBy)
         assertEquals(draft.memberId, row.payerId)
         assertNotEquals(actor, row.payerId)
+        assertEquals(actor, p.creatorId(original))
+        assertEquals("unknown", p.creatorId(original.copy(id = "no-receipt")))
 
         val edited = original.copy(amount = 2_001, note = LocalName("Receipt"))
         p = p.applyAndRead(Change.Save(edited))
@@ -96,6 +98,7 @@ class LedgerStoreTest {
         reopen()
         assertEquals(p, read(id))
         assertEquals(edited.copy(revision = 4), p.entries.single())
+        assertEquals(actor, p.creatorId(p.entries.single()))
         assertTrue(p.trash.isEmpty())
         assertEquals(8_499L, p.balances.values.single())
         val restored = db.ledger().entries(id).single()

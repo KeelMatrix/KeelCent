@@ -35,8 +35,16 @@ fun String.fields(): Fields {
     }
 }
 
+data class CreationReceipt(val entryId: String, val actor: String, val label: String)
+
 @Dao
 interface JournalDao {
+    // Keep the earliest non-superseded creation, matching the transaction history viewer.
+    // Avoid deserializing journal payloads or issuing a query for each transaction.
+    @Query("""SELECT entryId, actor, label FROM journal
+        WHERE profileId=:id AND beforeJson IS NULL AND generation != -2 ORDER BY seq""")
+    suspend fun creations(id: String): List<CreationReceipt>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun add(event: LedgerEvent)
 

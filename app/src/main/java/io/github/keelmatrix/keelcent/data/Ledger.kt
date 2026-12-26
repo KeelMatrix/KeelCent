@@ -131,8 +131,14 @@ data class Profile(
     val recordedHere: Set<String>? = null,
     val plans: List<BudgetPlan> = emptyList(),
     val schedules: List<Schedule> = emptyList(),
-    val skips: List<Skip> = emptyList()
+    val skips: List<Skip> = emptyList(),
+    // Read-only projection of original creation receipts. These values never enter a financial write.
+    val creators: Map<String, String> = emptyMap(),
+    val creatorLabels: Map<String, String> = emptyMap(),
+    val viewerKey: String = "device"
 ) {
+    fun creatorId(entry: Entry): String = creators[entry.id] ?: "unknown"
+    val creatorKeys by lazy { entries.mapTo(sortedSetOf()) { creatorId(it) }.toList() }
     val activeAccounts = accounts.filterNot { it.archived }
     val activeMembers = members.filterNot { it.archived }
     private val byId = categories.associateBy { it.id }

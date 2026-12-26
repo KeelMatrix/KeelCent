@@ -20,6 +20,18 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
             recordedHere = db.journal().own(p.id, binding.uid).toSet())
     }
 
+    private suspend fun observed(p: Profile, binding: Binding?): Profile {
+        val visible = scoped(p, binding)
+        val creators = mutableMapOf<String, String>()
+        val labels = mutableMapOf<String, String>()
+        for (receipt in db.journal().creations(p.id)) {
+            if (creators.putIfAbsent(receipt.entryId, receipt.actor) == null) {
+                labels[receipt.actor] = receipt.label
+            }
+        }
+        return visible.copy(creators = creators, creatorLabels = labels, viewerKey = uid?.let { "user:$it" } ?: "device")
+    }
+
     override val profiles: Flow<List<Profile>> = flow {
         var previous = emptyMap<String, Profile>()
         db.invalidationTracker.createFlow("profiles", "bindings").collect {
@@ -27,7 +39,7 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
                 db.sync().visible(uid).map { row ->
                     val binding = db.sync().binding(row.id)
                     previous[row.id]?.takeIf { it.revision == row.audit.revision && binding?.sharedOwner == null }
-                        ?: scoped(dao.read(row).domain(), binding)
+                        ?: observed(dao.read(row).domain(), binding)
                 }
             }
             previous = next.associateBy { it.id }

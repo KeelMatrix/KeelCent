@@ -19,15 +19,15 @@ Milestone 4 covers independent currencies, authentication and owner-only develop
 
 ## Build boundaries
 
-Read `docs/development.md` for the portable toolchain, side-by-side APKs, devices and optional independent Firebase setup. Use JDK 17, the installed Android SDK and the pinned wrapper. No Android Studio or emulators. Keep builds lightweight and avoid concurrent Gradle invocations on constrained hosts.
+Read `docs/development.md` for the portable toolchain, side-by-side APKs, devices and optional independent Firebase setup. Use JDK 17, the installed Android SDK and the pinned wrapper. No Android Studio or Android emulators. Firestore security tests use a local service emulator on a distinct JDK 25 runtime. Keep builds lightweight and avoid concurrent Gradle invocations on constrained hosts.
 
 * `settings.gradle.kts`, `build.gradle.kts` and `app/build.gradle.kts` configure repositories, built-in Kotlin, Compose, SDK levels and build types. Keep both development application IDs and distinct launcher names. Never wire production credentials into either.
 * `gradle.properties` caps workers and JVM heap. The first build needs access to Google's Maven repository and Maven Central. Use `--offline` only once dependencies are cached.
-* `firebase.json` and `firestore.rules` are separate infrastructure. Do not loosen rules to make a demo work.
+* `firebase.json`, `firestore.rules` and `firestore.indexes.json` describe development infrastructure. Only target the authorized development project explicitly. No production, billing, telemetry or permissive test rules. Use `security/admin.mjs` from a trusted owner session for initial provisioning. Never let clients initialize or replace the administrator.
 
 ## Ledger decisions
 
-Read `docs/ledger.md` before changing the schema, a currency or a financial invariant. The incoming version 0.2.0 uses schema 2. Migration 1 to 2 adds the chronological index. The first database upgrade was exercised on a populated development build. The migration test opens records from the actual committed version 1 schema.
+Read `docs/ledger.md` before changing the schema, a currency or a financial invariant. Version 0.3.0 uses schema 4. Migration 1 → 2 adds the chronology index, 2 → 3 backfills historic fractional precision and adds manual conversions, and 3 → 4 adds account bindings. The migration tests open populated databases created from all three committed prior schemas.
 
 Keep original currency and precision per record. Preferences do not relabel earlier amounts. Keep budgets and account balances separated by currency and distinguish partial totals when a manual conversion is missing. Negative balances are valid. Confirm opening corrections. Require one active account and a local owner. A payer label grants no permissions. Include archived account balances and let restoration retain historical references. Retain Trash until a later approved retention policy.
 
@@ -35,8 +35,11 @@ Keep original currency and precision per record. Preferences do not relabel earl
 
 Start under `app/src/main/java/io/github/keelmatrix/keelcent/`. Unit tests mirror that package in `app/src/test/java/`.
 
-* `data/Ledger.kt` defines profile snapshots, checked totals, UUID keys, transaction times, accounts and currency scales. `data/Finance.kt` supplies editable bilingual starter categories and validates references, amounts, transaction edits and restorations. `data/LedgerRepository.kt` defines the repository contract and typed mutations. Keep this package Android-independent.
+* `data/Ledger.kt` defines profile snapshots, checked totals, UUID keys, transaction times and accounts. `data/MoneyUnit.kt` contains the SIX monetary registry and scale-aware parsing. `ui/CurrencyPicker.kt` and `ui/CurrencyConversion.kt` handle search, rate entry and converted amounts. A transfer can have two independently specified legs. Keep missing conversions explicit. `data/Finance.kt` supplies editable bilingual starter categories and validates references, amounts, transaction edits and restorations. `data/LedgerRepository.kt` defines the repository contract and typed mutations. Keep this package Android-independent.
 * `storage/Entities.kt` defines identities, the device actor, profiles, members, accounts, categories, entries, budgets and favorites. `storage/KeelDatabase.kt` declares Room and its DAO. `storage/LedgerStore.kt` maps SQL rows to domain snapshots and writes only changed children in one transaction. Resolve the actual profile and check its revision inside every write. Advance the parent revision for every child mutation. Collectors observe the parent and reuse unchanged snapshots.
+* `storage/SyncDao.kt` defines private UID bindings and durable synchronization checkpoints. Signed-out device profiles stay separate. A confirmed move binds a profile locally. Upload requires another explicit confirmation by an authorized user. Never infer access from a payer, an email address or a profile name.
+* `cloud/CloudAuth.kt` handles Android Credential Manager and the Firebase session. `cloud/CloudSession.kt` owns server listeners, connectivity, retry, manual sync and the WorkManager worker. `cloud/SyncEngine.kt` reconciles generations, records pending attempts, applies validated snapshots atomically and preserves both sides of conflicts. `cloud/FirestoreRemote.kt` uses server reads and atomic writes. `cloud/RowCodec.kt` defines the wire format. Keep it aligned with rules, migrations and emulator fixtures.
+* `ui/CloudPanel.kt` exposes sign-in, local profile moves, cloud association, status, retry, pause, conflict review, switching and sign-out. Account changes reset navigation and editor state. Use per-user scoping in every repository access. Keep stale-edit checks on open forms.
 * Keep exported schemas under `app/schemas`. Increment the Room version on schema changes, retain older exports, register a migration and test existing populated ledgers. Never silence a missing migration by dropping data.
 * `data/HistoryFilter.kt` provides shared date, type, category, member and text search. Apply the same filters for chart drill-downs and History.
 * `MainActivity.kt` owns edge-to-edge bars and the selected locale. `KeelViewModel.kt` currently owns session updates, profile snapshots and interface preferences. Keep financial calculations independent of Compose and separate financial records from device preferences. Handle loading, empty, ready and failure states explicitly.
@@ -57,6 +60,10 @@ For entry parsing, keyboard boundaries and money formatting use `./gradlew :app:
 
 For file-backed SQLite tests use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.storage.LedgerStoreTest`. Robolectric uses a private temporary database and Android API 34 libraries. The first run downloads those artifacts. Keep each test isolated from user data.
 
+For two-installation simulation use `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.cloud.SyncTest`. Coverage includes private moves, denied access, incremental pulls, lost acknowledgements, damaged downloads, concurrent errors and recovery copies. Use both configured clients under the respective variant directories to test sign-in. A checkout without them must still build for offline use.
+
+For rules use `npm --prefix security ci --ignore-scripts --no-audit --no-fund`, then `firebase emulators:exec --only firestore --project demo-keelcent "npm --prefix security test"`. The fixture requires a loopback Firestore emulator. Never point the test runner at live data. Verify deployed rules and field exemptions against the intended project separately.
+
 ### Full verification
 
 * Run `./gradlew :app:assembleDebug :app:assembleDebug2 :app:testDebugUnitTest :app:testDebug2UnitTest :app:lintDebug :app:lintDebug2 --continue --no-scan`. Inspect `app/build/test-results/testDebugUnitTest` and `testDebug2UnitTest` for failures. Check `app/build/reports/lint-results-debug.txt` and `lint-results-debug2.txt`. The second build type explicitly enables host tests in `androidComponents`.
@@ -71,5 +78,26 @@ For the schema path run `./gradlew :app:testDebugUnitTest --tests io.github.keel
 Use the `SERIAL` and active `USER_ID` from the development guide. Launch the second app with `adb -s SERIAL shell am start --user USER_ID -W -n io.github.keelmatrix.keelcent.debug2/io.github.keelmatrix.keelcent.MainActivity`. Substitute `.debug` for the first app. Get the running process with `adb -s SERIAL shell pidof -s io.github.keelmatrix.keelcent.debug2`, then use that number in `adb -s SERIAL logcat -d --pid=PID`. Refresh the process ID after a restart. Avoid unrelated logs and never clear device logs.
 
 Use an isolated test profile and synthetic records on the authorized device. Verify empty setup, expenses, income, transfers between two accounts, editing, duplication, deletion, restoration, archival and budget totals. Check matching filters and sums across Home, History, Reports and budgets. Confirm profile isolation and that language switching includes modal sheets. Verify committed records after process termination, relaunch and an in-place update signed with the same key. Use a populated database before the update. A first install over the prototype alone cannot prove database retention. Record what was actually tested.
+
+### Opt-in physical device verification
+
+The instrumentation classes under `app/src/androidTest/java/io/github/keelmatrix/keelcent/cloud/` skip live operations without arguments. Do not run `connectedAndroidTest` on a populated device. Use explicit installs to retain app data and to select the intended device. Do not continue if the device owner has an open, unsaved edit. Each instrumentation invocation restarts the target process.
+
+* Build separately with `./gradlew :app:assembleDebugAndroidTest` and `./gradlew -PdeviceVariant=debug2 :app:assembleDebug2AndroidTest`. Install each test APK alongside its matching signed development build using `adb -s SERIAL install --user USER_ID -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`. Replace both instances of debug for debug2.
+* `DeviceUpgradeTest#legacyLedger` uses `-e legacyFixture FIXTURE_NAME` only on debug2 with the known synthetic 0.2.0 acceptance ledger. It checks SQL predicates for the original balances, movements and budget, schema 4 and absence of a binding. Never substitute a personal profile. `DeviceUpgradeTest#persistedGoogleSession` with `-e checkSession true` verifies the persisted Google session without printing user details.
+* The independent device test uses a disposable synthetic database and an in-process transport. Run `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.DeviceOfflineTest io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Verify conversion gaps and the pending revision after reopening the database. Repeat with debug2. For visual changes, render `MultiHome`, `ForeignExpense` and `MultiReport` with the Android CLI to inspect the partial totals, third-currency entry and report drill-downs.
+* For the live sync exercise, ask the owner to sign in on both variants. Each test case requires the exact configured development project, a fresh name matching `M4-validation-[0-9a-f]{16}` and an isolated Room file. A successful run creates one real synthetic cloud profile. No live data is cleared. The signout phase signs out debug2 only.
+* Use `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.DeviceSyncTest -e phase seed -e profile FIXTURE -e project PROJECT_ID io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Capture the synthetic M4_ID. On subsequent invocations insert `-e id M4_ID` before the runner, replace the phase and select the package below. Stop at the first failed assertion.
+
+| Phase in order | Variant | Assertion |
+| --- | --- | --- |
+| seed | debug | Explicit upload, four currencies, idempotent retry |
+| offline, resume | debug2 | Download and edit with the Firestore network disabled, reopen and sync |
+| first | debug | Verify propagation, publish concurrent edit |
+| local | debug2 | Resolve in favor of device version and retain cloud copy |
+| second | debug | Check convergence and publish next edit |
+| server | debug2 | Keep server version and retain device copy |
+| verify | debug | Check server listener and final balances |
+| signout, signedout | debug2 | Verify session removal and hidden records after restart |
 
 Keep this file current with the source map, interaction contracts and verified commands as the project evolves.

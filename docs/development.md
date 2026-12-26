@@ -21,9 +21,19 @@ Use the checked-in Gradle wrapper from the repository root. Examples use `./grad
 ./gradlew :app:lintDebug :app:lintDebug2
 ```
 
-Local builds require no Firebase configuration, Node.js, service account, Android Studio or emulator. Both use the local Android debug certificate. The application namespace is `io.github.keelmatrix.keelcent`. The unsuffixed production ID is reserved.
+A clean checkout builds both variants for local use without Firebase configuration, Node.js, Android Studio or an Android emulator. The build enables Google authentication and cloud synchronization only when both variant configuration files are present at Gradle configuration time. Both builds use the local Android debug certificate. The application namespace is `io.github.keelmatrix.keelcent`. The unsuffixed production ID is reserved.
 
-Room generates Kotlin code with KSP. Keep the exported schema JSON under `app/schemas` in Git. For domain tests run `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.data.*'`. For persistence and migration tests run `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.storage.*'`. These file-backed tests use Robolectric with Android API 34 libraries downloaded on the first run. No physical device is required for the host tests.
+Room uses KSP. Commit the schema JSON in `app/schemas` with every database change. For a focused check, choose the relevant suite.
+
+| Scope | Host command |
+| --- | --- |
+| Exact amounts, conversions, balances, budgets and history | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.data.*'` |
+| Persistence, integrity and populated schema upgrades | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.storage.*'` |
+| Account isolation, offline retry, lost acknowledgements and conflict recovery | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.cloud.*'` |
+
+The file-backed Room tests use Robolectric and download Android API 34 libraries on the first run. Synchronization tests use a fake remote and independent databases. Host tests need no physical device, Firebase login or remote project. See the [ledger design](ledger.md) for schema changes and invariants.
+
+## Application variants
 
 | Build | Application ID | APK relative to the repository |
 | --- | --- | --- |
@@ -47,36 +57,80 @@ adb -s SERIAL install --user USER_ID -r app/build/outputs/apk/debug2/app-debug2.
 
 The apps have independent storage. Keep the original debug signing key when updating. If installation reports a signature mismatch, stop and locate the correct key. Uninstalling or clearing data can permanently erase records.
 
-Use a dedicated test profile to verify each upgrade. Set an opening balance of 1,000, a grocery limit of 200 and a grocery expense of 12.34. Expect 987.66 in the profile and 187.66 left in the budget. Duplicate the expense and move the copy to Trash. After a process restart and an in-place update, check the same amounts and restore the copy. Expect expenses of 24.68. Transfer 30 to a second wallet that started at zero. The profile should still show 975.32 and the two wallets should show 945.32 and 30.
+Use a dedicated test profile for every exercise. Never select a personal profile for upload, conflict testing or screen capture.
 
-Test changing a profile, all three transaction types, History search and report drill-downs. Check English and Russian, both themes, language changes inside dialogs and relaunch. The first update from version 0.1.0 keeps interface preferences. The earlier sample records were transient and are never imported. See the [ledger design](ledger.md) for migration rules.
+1. For an upgrade, use the older app to create a USD wallet with 1,000, a grocery limit of 200 and a grocery expense of 12.34. Duplicate the expense and move the copy to Trash. Upgrade in place. Check the balance of 987.66, remaining budget of 187.66, payer, note and deleted copy. Restore the copy and expect expenses of 24.68.
+2. In a fresh USD profile with a USD balance of 100, add a KZT wallet with 0. Transfer 10 USD to it, recording 5,000 KZT as the destination amount. Expect 90 USD and 5,000 KZT with zero spending. Record a 2 EUR expense against the USD wallet without a conversion. Check the incomplete balance and report. Edit it to enter 1.25 USD per EUR. Expect 87.50 USD, 5,000 KZT and 2.50 USD in spending. Switch the reporting preference to EUR. Check the original 2 EUR and unchanged wallet balances.
+3. Try History search, report drill-downs and budget details in English and Russian. Check both themes, language selection in dialogs and persistence after restarting the app.
 
-## Optional Firebase infrastructure
+## Local Firestore rule tests
 
-Only follow these steps to prepare a separate backend for future development. The offline application does not read these files or connect to Firebase.
-
-1. Install Node.js 24 LTS with npm. Run `npx -y firebase-tools@latest login` with your own account, decline optional data collection and Gemini, then check `npx -y firebase-tools@latest login:list`. Complete [two-step verification](https://cloud.google.com/docs/authentication/mfa-requirement) if prompted and review the [Firebase terms](https://console.firebase.google.com/?forceCheckTos=true).
-2. Replace `PROJECT_ID` below with a unique ID. Use Spark without billing, Analytics or Crashlytics. If project creation succeeds but Firebase activation fails, resolve the [account issue](https://firebase.google.com/docs/projects/use-firebase-with-existing-cloud-project) and run `npx -y firebase-tools@latest projects:addfirebase PROJECT_ID` for that project.
-3. Select your project in the [Cloud Firestore API library](https://console.cloud.google.com/apis/library/firestore.googleapis.com) after creation and enable the API if needed. Allow a few minutes for activation. Confirm the permanent [Frankfurt location](https://firebase.google.com/docs/firestore/locations) before creating the default Standard database in Native mode. Deploy the deny-all rules **only to the new project**.
+Install Node.js 24 LTS with npm and the [Firebase CLI](https://firebase.google.com/docs/cli) 16.0.1. Use JDK 25 in the Firestore emulator shell and keep JDK 17 for Android builds. Run from the repository root.
 
 ```sh
-npx -y firebase-tools@latest projects:create PROJECT_ID --display-name "KeelCent Dev" --non-interactive
-npx -y firebase-tools@latest use PROJECT_ID --alias default
-npx -y firebase-tools@latest firestore:databases:create "(default)" --location europe-west3 --edition standard --project PROJECT_ID
-npx -y firebase-tools@latest deploy --only firestore:rules --project PROJECT_ID
-npx -y firebase-tools@latest firestore:databases:get "(default)" --project PROJECT_ID
+npm install --global firebase-tools@16.0.1
+npm --prefix security ci
+firebase emulators:exec --only firestore --project demo-keelcent "npm --prefix security test"
 ```
 
-4. Build both debug variants and run `./gradlew :app:signingReport`. Register their application IDs in your [Firebase console](https://console.firebase.google.com/). Add the corresponding SHA-1 and SHA-256 fingerprints to each app. Use your own debug key. Google requires unique Android package and SHA-1 pairs across OAuth projects.
-5. Enable only [Google Sign-In](https://firebase.google.com/docs/auth/android/google-signin) under Authentication. Choose a public name and support email. Create `app/src/debug` and `app/src/debug2` if absent. Replace the app ID placeholders with the **Firebase** IDs returned by the first command.
+This starts only the local Firestore service at `127.0.0.1:8088`. The [test suite](../security/rules.test.mjs) uses a disposable demo project, rejects non-loopback connections and seeds its own administrator. It exercises verified Google identities, denied access, invalid rows, privilege escalation, atomic commits and generation checks. No deployed backend or Android emulator is needed.
+
+## Optional independent development backend
+
+Use your own development project and debug signing certificate. Keep billing disabled on Spark. Leave Analytics, Crashlytics, telemetry and optional CLI data collection off. The production package and production services are reserved.
+
+### 1. Create the development project
+
+Sign in with `firebase login` and check `firebase login:list`. Complete [two-step verification](https://cloud.google.com/docs/authentication/mfa-requirement) or accept the [Firebase terms](https://console.firebase.google.com/?forceCheckTos=true) when required. Replace `PROJECT_ID` with a unique development ID in every command. Confirm the permanent [database location](https://firebase.google.com/docs/firestore/locations) before creating the default Standard database in Native mode.
 
 ```sh
-npx -y firebase-tools@latest apps:list ANDROID --project PROJECT_ID
-npx -y firebase-tools@latest apps:sdkconfig ANDROID DEBUG_APP_ID --project PROJECT_ID --out app/src/debug/google-services.json
-npx -y firebase-tools@latest apps:sdkconfig ANDROID DEBUG2_APP_ID --project PROJECT_ID --out app/src/debug2/google-services.json
+firebase projects:create PROJECT_ID --display-name "KeelCent Dev" --non-interactive
+firebase firestore:databases:create "(default)" --location europe-west3 --edition standard --project PROJECT_ID
+firebase firestore:databases:get "(default)" --project PROJECT_ID
+```
+
+If the Google Cloud project exists but Firebase activation failed, resolve the [account issue](https://firebase.google.com/docs/projects/use-firebase-with-existing-cloud-project) and run `firebase projects:addfirebase PROJECT_ID`. Enable the [Cloud Firestore API](https://console.cloud.google.com/apis/library/firestore.googleapis.com) for that project if required. Confirm the project, region, edition and mode before continuing.
+
+### 2. Deploy rules and indexes
+
+Run the local rule tests above. Review [firestore.rules](../firestore.rules) and [firestore.indexes.json](../firestore.indexes.json). The incremental query uses the single-field `generation` index. The `rows.data` payload is exempt from indexing. Deploy only to your verified development project.
+
+```sh
+firebase deploy --only "firestore:rules,firestore:indexes" --project PROJECT_ID
+```
+
+### 3. Register both Android variants
+
+Build both apps and run `./gradlew :app:signingReport`. In the [Firebase console](https://console.firebase.google.com/), register both application IDs in the table above and add each signing certificate's SHA-1 and SHA-256 fingerprints. Google requires a unique Android package and SHA-1 pair across OAuth projects.
+
+Enable only the [Google authentication provider](https://firebase.google.com/docs/auth/android/google-signin). Choose a public name and a support email. Create `app/src/debug` and `app/src/debug2` if absent. Replace `DEBUG_APP_ID` and `DEBUG2_APP_ID` with the corresponding Firebase app IDs from the first command.
+
+```sh
+firebase apps:list ANDROID --project PROJECT_ID
+firebase apps:sdkconfig ANDROID DEBUG_APP_ID --project PROJECT_ID --out app/src/debug/google-services.json
+firebase apps:sdkconfig ANDROID DEBUG2_APP_ID --project PROJECT_ID --out app/src/debug2/google-services.json
 git check-ignore .firebaserc app/src/debug/google-services.json app/src/debug2/google-services.json
 ```
 
-All three paths should be ignored. Check the matching package, Android OAuth fingerprint and web OAuth client in each file. Refresh the files after OAuth or signing changes. Never commit client files, credentials, local settings, debug logs or keys.
+All three paths should be ignored. Verify the package, signing fingerprint and web OAuth client in each file. Credential Manager uses the generated `default_web_client_id`. Refresh the files after OAuth or signing changes. Rebuild both APKs and install them with the in-place commands above. Never commit client files, tokens, local settings, keys, debug logs or device captures.
 
-For optional Codex integration, the [official Firebase plugin](https://firebase.google.com/docs/ai-assistance/mcp-server) includes MCP. Run `codex plugin marketplace add firebase/agent-skills` and `codex plugin add firebase@firebase`, then restart Codex in the directory containing `firebase.json`. Verify account and active project before cloud operations.
+### 4. Initialize the instance administrator
+
+Use the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) with the Google account that owns the development project. Run `gcloud auth login` and verify the active account with `gcloud auth list`. Confirm the project and owner before running the bootstrap. Pipe the short-lived token directly to the helper without saving it, printing it or pasting it into a command.
+
+```sh
+gcloud auth print-access-token | node security/admin.mjs PROJECT_ID
+```
+
+The trusted bootstrap sets `instance/administrator.googleSubject`. The Android client cannot write this marker. The matching verified Google identity can create cloud profiles in its own UID path. Signing in alone grants no access to another user's ledger.
+
+### 5. Exercise two installations
+
+Use a phone with Google Play services. Sign in with the same administrator account in both variants. Relaunch each to check session persistence.
+
+1. In one variant, move a synthetic device profile into the signed-in workspace and verify it stays local. Separately confirm Link and upload. Confirm it arrives once in the other app with balances, quotes, budgets, archives and Trash intact. Edit a note on the second app and check the first app.
+2. Disconnect the device from the network. Record another expense. Stop the edited app with `adb -s SERIAL shell am force-stop --user USER_ID io.github.keelmatrix.keelcent.debug`, substituting the correct variant ID. Reopen offline and check the pending change. Reconnect and confirm the other app receives exactly one copy.
+3. Pause automatic sync in one variant. Edit the same transaction differently on both sides. Allow the online variant to finish syncing, then resume the paused one. Choose a version explicitly. Verify convergence and check the private local recovery copy. Repeat using the other choice.
+4. Sign out and switch accounts. Bound profiles should disappear, including recovery copies. Unbound device profiles reappear only when signed out. Sign back in with the original user and check the linked profile.
+
+For optional Codex integration, the [official Firebase plugin](https://firebase.google.com/docs/ai-assistance/mcp-server) includes MCP. Run `codex plugin marketplace add firebase/agent-skills` and `codex plugin add firebase@firebase`, then restart Codex in the directory containing `firebase.json`. Verify account and project before cloud operations.

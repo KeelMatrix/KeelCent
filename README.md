@@ -4,13 +4,17 @@ KeelCent is a native Android app for managing finances offline. Set up a profile
 
 ## Getting started
 
-Version 0.2.0 supports Android 10 (API 29) and newer. Build the two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, tests and installation.
+Version 0.3.0 supports Android 10 (API 29) and newer. Build two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, installation and optional Firebase setup.
 
-Choose a currency when creating a profile. Each profile uses one currency, with USD selected initially. Accounts can carry positive or negative balances. The app preserves the original currency of every record. Additional payer names are local labels. No login or network connection is required.
+Start with a profile and an account. The reporting currency defaults to USD. Each account, payment and budget can use its own currency. For example, you can record a euro purchase on a dollar card, then add the exact dollar charge when it appears on your statement. KeelCent keeps the original amount and marks incomplete totals until you provide the conversion. Transfers move funds between accounts without adding income or spending.
 
-**Keep a separate copy of important records.** These development builds store records in their own local databases. Installing an update with the same application ID and signing key preserves the database. Uninstalling or clearing app data can permanently remove it. Cloud sync and manual backups are planned for later milestones.
+## Privacy and sync
 
-The app uses Kotlin, Jetpack Compose, Material 3 and Room. See the [ledger design](docs/ledger.md) for storage and calculation rules. Firebase setup is independent of local builds. The initial [Firestore rules](firestore.rules) block client access.
+You can use the app offline without an account. Each installation stores its own Room database. An in-place update with the same application ID and signing key preserves it. Keep independent copies of important records. Uninstalling or clearing app data can permanently remove local records and unsynced changes.
+
+With a configured development build, Google sign-in opens a private workspace. Device profiles stay in the signed-out workspace. To move one, open **Account and sync** and select **Move a device profile**. This keeps the profile on the device. The instance administrator can separately choose **Link and upload** to sync a profile across installations. Signing out hides account data. A conflict requires choosing one version and keeps the other as a private recovery copy.
+
+KeelCent uses Kotlin, Jetpack Compose, Material 3 and Room, with optional Firebase Authentication and Cloud Firestore. See the [ledger design](docs/ledger.md) for money, migrations and synchronization, and the [Firestore rules](firestore.rules) for access control.
 
 ## License
 

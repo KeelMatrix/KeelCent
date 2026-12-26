@@ -84,33 +84,43 @@ internal fun DeletedProfiles(model: KeelViewModel) {
 }
 
 @Composable
+internal fun accountSummary(profile: Profile, account: Account): String {
+    val value = money(profile.accountBalance(account.id), account.unit)
+    return if (profile.pending(account.id) == 0) value
+        else stringResource(R.string.fx_partial, value)
+}
+
+@Composable
 internal fun ManageAccounts(model: KeelViewModel) {
     val profile = model.active
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    Text(money(profile.balance, profile.unit), style = MaterialTheme.typography.headlineMedium,
-        color = MaterialTheme.colorScheme.secondary)
+    for ((unit, amount) in profile.balances) {
+        Text(money(amount, unit), style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.secondary)
+        if (profile.pending(unit) > 0) ManagementHint(stringResource(R.string.fx_incomplete_balance))
+    }
     ManagementAction(R.string.new_account, Icons.Rounded.Add, !model.busy) { editing = "" }
     profile.activeAccounts.forEach { account ->
-        val amount = remember(profile, account.id) { profile.accountBalance(account.id) }
-        EditableRecord(account.name.localized(), money(amount, profile.unit)) { editing = account.id }
+        EditableRecord(account.name.localized(), accountSummary(profile, account)) { editing = account.id }
     }
     val archived = profile.accounts.filter { it.archived }
     if (archived.isNotEmpty()) ManagementSection(R.string.mg_archived)
     archived.forEach { account ->
-        val amount = remember(profile, account.id) { profile.accountBalance(account.id) }
-        ArchivedRecord(account.name.localized(), model.busy, money(amount, profile.unit)) {
+        ArchivedRecord(account.name.localized(), model.busy, accountSummary(profile, account)) {
             model.archiveAccount(account.id, false)
         }
     }
     editing?.let { id ->
         val item = profile.activeAccounts.find { it.id == id }
+        var accountUnit by rememberSaveable(id) { mutableStateOf(item?.unit ?: profile.unit) }
         RecordEditor(
             title = if (item == null) R.string.new_account else R.string.mg_edit_account,
             label = R.string.mg_account_name, initialName = item?.name?.localized().orEmpty(),
             duplicate = { name -> profile.accounts.any { it.id != id && it.name.matchesInput(name) } },
-            unit = profile.unit, initialOpening = item?.opening, busy = model.busy,
+            unit = accountUnit, initialOpening = item?.opening, busy = model.busy,
+            chooseUnit = { accountUnit = it },
             close = { editing = null },
-            save = { name, opening -> model.account(item?.id, name, opening) }
+            save = { name, opening -> model.account(item?.id, name, opening, accountUnit) }
         ) {
             if (item != null) {
                 if (profile.canArchive(item)) {
@@ -216,6 +226,7 @@ private fun RecordEditor(
     duplicate: (String) -> Boolean,
     unit: MoneyUnit? = null,
     initialOpening: Long? = null,
+    chooseUnit: (MoneyUnit) -> Unit = {},
     busy: Boolean,
     close: () -> Unit,
     save: (String, Long) -> Unit,
@@ -223,7 +234,7 @@ private fun RecordEditor(
 ) {
     val comma = appLocale().language == "ru"
     var name by rememberSaveable { mutableStateOf(initialName) }
-    var raw by rememberSaveable {
+    var raw by rememberSaveable(unit) {
         val amount = initialOpening?.let { unit?.decimal(it) }.orEmpty()
         mutableStateOf(if (comma) amount.replace('.', ',') else amount)
     }
@@ -243,7 +254,11 @@ private fun RecordEditor(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ManagementName(name, label, used) { name = it }
-                if (unit != null) OpeningField(unit, raw, opening == null) { raw = it }
+                if (unit != null) {
+                    CurrencyPicker(R.string.fx_account_unit, unit, initialOpening == null, chooseUnit)
+                    if (initialOpening != null) ManagementHint(stringResource(R.string.fx_account_fixed))
+                    OpeningField(unit, raw, opening == null) { raw = it }
+                }
                 archive()
             }
         },

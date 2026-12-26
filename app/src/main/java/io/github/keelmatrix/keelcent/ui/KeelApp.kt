@@ -22,7 +22,6 @@ import androidx.compose.ui.unit.sp
 import io.github.keelmatrix.keelcent.R
 import io.github.keelmatrix.keelcent.data.*
 import java.time.LocalDate
-import java.time.YearMonth
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.foundation.selection.selectable
@@ -141,7 +140,7 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                         drill != null -> History(profile, today, drill!!, { entryId = it.id }, ::back)
                         panel == Panel.TRASH -> Trash(profile, { model.trash(it, false) }, ::back)
                         panel == Panel.BUDGETS -> Budgets(profile, today, model::setBudget, {
-                            drill = HistoryFilter(YearMonth.from(today), Kind.EXPENSE, it)
+                            drill = it
                         }, ::back)
                         else -> state.SaveableStateProvider("${tab.name}-${profile.id}") {
                             when (tab) {
@@ -156,9 +155,7 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                                     onFilter = { drill = it }
                                 )
                                 Page.HISTORY -> History(profile, today, HistoryFilter(), { entryId = it.id }, null)
-                                Page.REPORTS -> Reports(profile, today) { month, kind, category, member ->
-                                    drill = HistoryFilter(month, kind, category, member)
-                                }
+                                Page.REPORTS -> Reports(profile, today) { drill = it }
                                 Page.SETTINGS -> Settings(profile, model.preferences) { panel = it }
                             }
                         }

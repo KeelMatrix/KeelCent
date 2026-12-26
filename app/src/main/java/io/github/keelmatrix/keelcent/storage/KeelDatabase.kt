@@ -8,7 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [IdentityRow::class, ActorRow::class, ProfileRow::class, MemberRow::class,
         AccountRow::class, CategoryRow::class, EntryRow::class, BudgetRow::class, FavoriteRow::class],
-    version = 2, exportSchema = true
+    version = 3, exportSchema = true
 )
 abstract class KeelDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
@@ -18,12 +18,24 @@ abstract class KeelDatabase : RoomDatabase() {
 
         fun open(context: Context, name: String): KeelDatabase =
             Room.databaseBuilder(context.applicationContext, KeelDatabase::class.java, name)
-                .addMigrations(chronologyIndex)
+                .addMigrations(chronologyIndex, multiCurrency)
                 .build()
 
         private val chronologyIndex = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE INDEX entries_chronology ON entries(profileId, localDay, nanoOfDay, id)")
+            }
+        }
+
+        private val multiCurrency = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // The old thirteen units used scale 2 except JPY and KWD. Amounts never change.
+                for (table in listOf("profiles", "accounts", "entries", "budgets")) {
+                    db.execSQL("ALTER TABLE $table ADD COLUMN scale INTEGER NOT NULL DEFAULT 2")
+                    db.execSQL("UPDATE $table SET scale = 0 WHERE currency = 'JPY'")
+                    db.execSQL("UPDATE $table SET scale = 3 WHERE currency = 'KWD'")
+                }
+                db.execSQL("ALTER TABLE entries ADD COLUMN quotes TEXT NOT NULL DEFAULT ''")
             }
         }
 

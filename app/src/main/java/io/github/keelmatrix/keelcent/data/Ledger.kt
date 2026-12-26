@@ -2,6 +2,7 @@ package io.github.keelmatrix.keelcent.data
 
 import java.io.Serializable
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -12,21 +13,6 @@ internal fun newId(): String = UUID.randomUUID().toString()
 data class LocalName(val en: String, val ru: String = en) : Serializable
 
 enum class Kind { EXPENSE, INCOME, TRANSFER }
-
-enum class MoneyUnit(val scale: Int = 2) {
-    USD, KZT, EUR, RUB, GBP, CNY, JPY(0), CHF, CAD, AUD, TRY, AED, KWD(3);
-
-    private val pattern = Regex("-?[0-9]{1,12}" + if (scale == 0) "" else "([.,][0-9]{1,$scale})?")
-    internal val maximum = BigDecimal.TEN.pow(12 + scale).longValueExact() - 1
-
-    fun parse(text: String, signed: Boolean = false): Long? {
-        val raw = text.trim()
-        if (!pattern.matches(raw) || !signed && raw.startsWith('-')) return null
-        return BigDecimal(raw.replace(',', '.')).movePointRight(scale).longValueExact()
-    }
-
-    fun decimal(amount: Long): String = BigDecimal.valueOf(amount, scale).toPlainString()
-}
 
 enum class Symbol {
     GROCERIES, DINING, TRANSPORT, HOME, SHOPPING, HEALTH, FUN, TRAVEL, SALARY, OTHER_INCOME, TRANSFER
@@ -44,7 +30,27 @@ data class Category(
 }
 
 data class Member(val id: String, val name: LocalName, val archived: Boolean = false, val owner: Boolean = false)
-data class Account(val id: String, val name: LocalName, val opening: Long, val archived: Boolean = false)
+data class Account(val id: String, val name: LocalName, val opening: Long, val archived: Boolean = false,
+    val unit: MoneyUnit)
+
+/** A positive target amount plus the exact decimal rate if the user entered a rate. */
+data class Quote(val amount: Long, val rate: String? = null) {
+    companion object {
+        private val pattern = Regex("[0-9]{1,24}([.,][0-9]{1,24})?")
+
+        // Major target units per one original major unit. Round only the final posting.
+        fun fromRate(amount: Long, unit: MoneyUnit, target: MoneyUnit, rate: String): Quote? {
+            val raw = rate.trim()
+            if (unit == target || amount !in 1..unit.maximum || !pattern.matches(raw)) return null
+            val multiplier = BigDecimal(raw.replace(',', '.'))
+            if (multiplier.signum() != 1) return null
+            val minor = BigDecimal.valueOf(amount, unit.scale).multiply(multiplier)
+                .movePointRight(target.scale).setScale(0, RoundingMode.HALF_EVEN)
+            if (minor.signum() != 1 || minor > BigDecimal.valueOf(target.maximum)) return null
+            return Quote(minor.longValueExact(), multiplier.toPlainString())
+        }
+    }
+}
 
 data class Entry(
     val id: String,
@@ -58,11 +64,16 @@ data class Entry(
     val note: LocalName,
     val time: LocalTime = LocalTime.NOON,
     val zone: String = ZoneId.systemDefault().id,
-    val revision: Long = 0
-)
+    val revision: Long = 0,
+    val unit: MoneyUnit,
+    val quotes: Map<MoneyUnit, Quote> = emptyMap()
+) {
+    fun amountIn(target: MoneyUnit): Long? = if (target == unit) amount else quotes[target]?.amount
+}
 
-fun List<Entry>.total(kind: Kind): Long = fold(0L) { acc, entry ->
-    if (entry.kind == kind) Math.addExact(acc, entry.amount) else acc
+/** Known partial amount. Callers must communicate missing rows separately. */
+fun List<Entry>.total(kind: Kind, unit: MoneyUnit): Long = fold(0L) { acc, entry ->
+    if (entry.kind == kind) Math.addExact(acc, entry.amountIn(unit) ?: 0L) else acc
 }
 
 internal val newestFirst = compareByDescending<Entry> { it.date }.thenByDescending { it.time }
@@ -80,28 +91,42 @@ data class Profile(
     val favorites: List<Category> = emptyList(),
     val trash: List<Entry> = emptyList(),
     val revision: Long = 1,
-    val deleted: Boolean = false
+    val deleted: Boolean = false,
+    val budgetUnits: Map<Category, MoneyUnit> = budgets.keys.associateWith { unit }
 ) {
     val activeAccounts = accounts.filterNot { it.archived }
     val activeMembers = members.filterNot { it.archived }
     private val byId = categories.associateBy { it.id }
     fun root(category: Category): Category = category.parentId?.let(byId::getValue) ?: category
     val activeCategories = categories.filter { !it.archived && !root(it).archived }
-    val currencyLocked get() = entries.isNotEmpty() || trash.isNotEmpty() ||
-        accounts.any { it.opening != 0L } || budgets.values.any { it != 0L }
     fun canArchive(account: Account) = !account.archived && account in accounts && activeAccounts.size > 1
+    fun budgetUnit(category: Category) = budgetUnits[root(category)] ?: unit
 
-    val balance: Long get() = Math.subtractExact(
-        Math.addExact(accounts.fold(0L) { amount, acc -> Math.addExact(amount, acc.opening) },
-            entries.total(Kind.INCOME)), entries.total(Kind.EXPENSE)
-    )
+    // Keep partial balances in each account's own unit. One missing leg never hides a known one.
+    private class Position(var known: Long, var missing: Int = 0)
+    private val positions by lazy {
+        val result = accounts.associate { it.id to Position(it.opening) }
+        val units = accounts.associate { it.id to it.unit }
+        fun post(id: String, entry: Entry, debit: Boolean) {
+            val position = result.getValue(id)
+            val amount = entry.amountIn(units.getValue(id))
+            if (amount == null) position.missing++
+            else position.known = if (debit) Math.subtractExact(position.known, amount)
+                else Math.addExact(position.known, amount)
+        }
+        for (entry in entries) {
+            post(entry.accountId, entry, entry.kind != Kind.INCOME)
+            entry.toAccountId?.let { post(it, entry, false) }
+        }
+        result
+    }
 
-    fun accountBalance(id: String): Long = entries.fold(accounts.first { it.id == id }.opening) { balance, e ->
-        when {
-            e.toAccountId == id -> Math.addExact(balance, e.amount)
-            e.accountId != id -> balance
-            e.kind == Kind.INCOME -> Math.addExact(balance, e.amount)
-            else -> Math.subtractExact(balance, e.amount)
+    val balances by lazy {
+        accounts.groupBy { it.unit }.mapValues { (_, wallets) ->
+            wallets.map { accountBalance(it.id) }.checkedSum()
         }
     }
+    fun accountBalance(id: String): Long = positions.getValue(id).known
+    fun pending(id: String): Int = positions.getValue(id).missing
+    fun pending(unit: MoneyUnit): Int = accounts.filter { it.unit == unit }.sumOf { pending(it.id) }
 }

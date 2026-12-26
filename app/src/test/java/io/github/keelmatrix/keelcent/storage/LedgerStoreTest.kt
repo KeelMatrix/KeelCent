@@ -53,7 +53,7 @@ class LedgerStoreTest {
     }
 
     private fun Profile.expense() = Entry(
-        id = "", kind = Kind.EXPENSE, amount = 1_025, category = categories.first { it.kind == Kind.EXPENSE },
+        id = "", kind = Kind.EXPENSE, unit = accounts.first().unit, amount = 1_025, category = categories.first { it.kind == Kind.EXPENSE },
         accountId = accounts.first().id, toAccountId = null, memberId = members.first { it.owner }.id,
         date = LocalDate.of(2026, 3, 31), note = LocalName("Зелёный базар"),
         time = LocalTime.of(23, 45, 12, 456), zone = "Asia/Almaty"
@@ -68,7 +68,7 @@ class LedgerStoreTest {
         p = p.applyAndRead(Change.Save(draft))
         val original = p.entries.single()
         assertEquals(draft.copy(id = original.id, revision = 1), original)
-        assertEquals(9_475L, p.balance)
+        assertEquals(9_475L, p.balances.values.single())
         val actor = db.ledger().actor()
         val row = db.ledger().entries(id).single()
         assertEquals("KWD", row.currency)
@@ -80,22 +80,24 @@ class LedgerStoreTest {
         val edited = original.copy(amount = 2_001, note = LocalName("Receipt"))
         p = p.applyAndRead(Change.Save(edited))
         assertEquals(edited.copy(revision = 2), p.entries.single())
-        assertEquals(8_499L, p.balance)
+        assertEquals(8_499L, p.balances.values.single())
         p = p.applyAndRead(Change.Trash(p.entries.single(), deleted = true))
         reopen()
         assertEquals(actor, db.ledger().actor())
         assertEquals(p, read(id))
         assertTrue(p.entries.isEmpty())
-        assertEquals(10_500L, p.balance)
+        assertEquals(10_500L, p.balances.values.single())
         assertNotNull(db.ledger().entries(id).single().audit.deletedAt)
-        assertTrue(runCatching { store.change(p, Change.Currency(MoneyUnit.JPY)) }.isFailure)
+        p = p.applyAndRead(Change.Currency(MoneyUnit.JPY))
+        assertEquals(MoneyUnit.KWD, p.trash.single().unit)
+        assertEquals(MoneyUnit.KWD, p.accounts.single().unit)
 
         p = p.applyAndRead(Change.Trash(p.trash.single(), deleted = false))
         reopen()
         assertEquals(p, read(id))
         assertEquals(edited.copy(revision = 4), p.entries.single())
         assertTrue(p.trash.isEmpty())
-        assertEquals(8_499L, p.balance)
+        assertEquals(8_499L, p.balances.values.single())
         val restored = db.ledger().entries(id).single()
         assertEquals(row.audit.createdAt, restored.audit.createdAt)
         assertNull(restored.audit.deletedAt)
@@ -104,7 +106,7 @@ class LedgerStoreTest {
     @Test
     fun transferAndArchivedReferencesRemainBalancedAfterRestore() = runBlocking(Dispatchers.IO) {
         val id = store.create("Travel", MoneyUnit.JPY, "Card", 8000)
-        var p = read(id).applyAndRead(Change.Wallet(null, "Cash", -250))
+        var p = read(id).applyAndRead(Change.Wallet(null, "Cash", -250, MoneyUnit.JPY))
         val source = p.accounts.first().id
         val target = p.accounts.last().id
         p = p.applyAndRead(Change.Save(p.expense().copy(
@@ -121,9 +123,9 @@ class LedgerStoreTest {
         assertEquals(target, p.activeAccounts.single().id)
         assertEquals(7500L, p.accountBalance(source))
         assertEquals(250L, p.accountBalance(target))
-        assertEquals(7750L, p.balance)
-        assertEquals(0L, p.entries.total(Kind.INCOME))
-        assertEquals(0L, p.entries.total(Kind.EXPENSE))
+        assertEquals(7750L, p.balances.values.single())
+        assertEquals(0L, p.entries.total(Kind.INCOME, MoneyUnit.JPY))
+        assertEquals(0L, p.entries.total(Kind.EXPENSE, MoneyUnit.JPY))
         val duplicate = p.entries.single().copy(id = "", revision = 0)
         assertTrue(runCatching { store.change(p, Change.Save(duplicate)) }.isFailure)
         assertEquals(p, read(id))
@@ -138,7 +140,7 @@ class LedgerStoreTest {
         p = p.applyAndRead(Change.Group(child))
         val saved = p.categories.single { it.parentId == root.id }
         p = p.applyAndRead(Change.Save(p.expense().copy(category = saved)))
-        p = p.applyAndRead(Change.Budget(root, 20_000))
+        p = p.applyAndRead(Change.Budget(root, 20_000, MoneyUnit.USD))
         p = p.applyAndRead(Change.Favorite(root))
         p = p.applyAndRead(Change.Group(saved.copy(archived = true)))
         p = p.applyAndRead(Change.Delete(true))
@@ -151,9 +153,9 @@ class LedgerStoreTest {
         assertFalse(root in p.favorites)
         assertTrue(p.entries.single().category.archived)
         assertEquals(root, p.root(p.entries.single().category))
-        p = p.applyAndRead(Change.Budget(root, 0))
+        p = p.applyAndRead(Change.Budget(root, 0, MoneyUnit.USD))
         assertNotNull(db.ledger().budgets(id).single().audit.deletedAt)
-        p = p.applyAndRead(Change.Budget(root, 12_000))
+        p = p.applyAndRead(Change.Budget(root, 12_000, MoneyUnit.USD))
         p = p.applyAndRead(Change.Favorite(root))
         reopen()
         assertEquals(p, read(id))
@@ -207,19 +209,48 @@ class LedgerStoreTest {
 
     @Test
     fun currencyAndOpeningCorrections() = runBlocking(Dispatchers.IO) {
-        var p = read(store.create("Holiday", MoneyUnit.USD, "Cash", 0))
+        var p = read(store.create("Holiday", MoneyUnit.USD, "Cash", 0, MoneyUnit.JPY))
         p = p.applyAndRead(Change.Currency(MoneyUnit.JPY))
         val id = p.accounts.single().id
-        p = p.applyAndRead(Change.Wallet(id, "Wallet", -200))
-        assertTrue(runCatching { store.change(p, Change.Currency(MoneyUnit.KZT)) }.isFailure)
+        p = p.applyAndRead(Change.Wallet(id, "Wallet", -200, MoneyUnit.JPY))
+        p = p.applyAndRead(Change.Currency(MoneyUnit.KZT))
+        assertEquals(MoneyUnit.JPY, p.accounts.single().unit)
         p = p.applyAndRead(Change.Save(p.expense().copy(amount = 30)))
-        p = p.applyAndRead(Change.Wallet(id, "Wallet", 120))
+        p = p.applyAndRead(Change.Wallet(id, "Wallet", 120, MoneyUnit.JPY))
         reopen()
         assertEquals(p, read(p.id))
-        assertEquals(90L, p.balance)
-        assertEquals(30L, p.entries.total(Kind.EXPENSE))
+        assertEquals(90L, p.balances.values.single())
+        assertEquals(30L, p.entries.total(Kind.EXPENSE, MoneyUnit.JPY))
         assertEquals("JPY", db.ledger().accounts(p.id).single().currency)
         assertEquals("JPY", db.ledger().entries(p.id).single().currency)
+    }
+
+    @Test
+    fun reopenMultipleCurrencies() = runBlocking(Dispatchers.IO) {
+        val usd = MoneyUnit.USD
+        val yen = MoneyUnit.JPY
+        val kwd = MoneyUnit.KWD
+        val eur = MoneyUnit.EUR
+        var p = read(store.create("Trip", usd, "Cash", 500, yen))
+        p = p.applyAndRead(Change.Wallet(null, "Savings", 1250, kwd))
+        p = p.applyAndRead(Change.Budget(p.categories.first(), 2060, eur))
+        val spent = p.expense().copy(unit = eur, amount = 101, quotes = mapOf(usd to Quote(129)))
+        p = p.applyAndRead(Change.Save(spent))
+        val transfer = spent.copy(
+            kind = Kind.TRANSFER, category = Category.TRANSFER, toAccountId = p.accounts.last().id,
+            quotes = mapOf(yen to Quote(150), kwd to Quote(404, "0.400"))
+        )
+        p = p.applyAndRead(Change.Save(transfer))
+        p = p.applyAndRead(Change.Currency(MoneyUnit.KZT))
+        reopen()
+        val stored = read(p.id)
+        assertEquals(p, stored)
+        assertEquals(eur, stored.budgetUnit(stored.categories.first()))
+        assertEquals(1, stored.pending(yen))
+        assertEquals(0, stored.pending(kwd))
+        assertEquals(mapOf(yen to 350L, kwd to 1654L), stored.balances)
+        assertEquals(transfer.quotes, stored.entries.single { it.kind == Kind.TRANSFER }.quotes)
+        assertEquals(129L, stored.entries.single { it.kind == Kind.EXPENSE }.amountIn(usd))
     }
 
     @Test

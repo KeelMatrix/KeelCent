@@ -9,10 +9,9 @@
     <string name="mg_sign">Switch between positive and negative</string>
     <string name="mg_bad_amount">Enter a valid amount in %1$s.</string>
     <string name="mg_offline">Saved on this device</string>
-    <string name="mg_offline_hint">Your records are stored locally. Uninstalling the app or clearing its data will erase them.</string>
-    <string name="mg_profile_currency">Profile currency</string>
-    <string name="mg_currency_lock">This currency is locked to preserve existing amounts.</string>
-    <string name="mg_currency_info">All accounts in a profile use the same currency. Once you add amounts, you cannot change it.</string>
+    <string name="mg_offline_hint">Keep a separate copy of local records. Uninstalling or clearing data removes this device’s copy.</string>
+    <string name="mg_profile_currency">Default and reporting currency</string>
+    <string name="mg_currency_info">Choose any currency when recording a transaction. Changing this default keeps all original amounts.</string>
     <string name="mg_default_currency">Default for new profiles</string>
     <string name="mg_default_info">Existing balances and transactions stay in their original currency.</string>
     <string name="mg_edit_account">Edit account</string>
@@ -31,7 +30,7 @@
     <string name="mg_archive_account">The account will be unavailable for new transactions. Its balance and history still count towards profile totals.</string>
     <string name="mg_last_account">Keep at least one account active.</string>
     <string name="mg_local_people">Payers</string>
-    <string name="mg_people_hint">Choose who paid or received money. These names are local and do not grant access to the profile.</string>
+    <string name="mg_people_hint">Payer names identify who paid or received money. A name grants no access to the profile.</string>
     <string name="mg_add_payer">Add payer</string>
     <string name="mg_edit_payer">Edit payer</string>
     <string name="mg_payer_name">Name</string>

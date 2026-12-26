@@ -49,7 +49,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private enum class EntryPicker { CATEGORY, SOURCE, DESTINATION, DATE, MEMBER, NOTE }
+private enum class EntryPicker { CATEGORY, SOURCE, DESTINATION, DATE, MEMBER, NOTE, UNIT, CONVERSION, REVIEW }
 
 // Keep a trailing separator and decimal zeroes in the draft until Save.
 internal fun appendAmountKey(current: String, key: Char, unit: MoneyUnit): String = when {
@@ -81,7 +81,11 @@ fun AddTransaction(
     val lastAccount = profile.entries.firstOrNull { e -> accounts.any { it.id == e.accountId } }
     val firstAccount = lastAccount?.accountId ?: accounts.firstOrNull()?.id
     var kind by rememberSaveable { mutableStateOf(initial?.kind ?: Kind.EXPENSE) }
-    var raw by rememberSaveable { mutableStateOf(initial?.let { profile.unit.decimal(it.amount) }.orEmpty()) }
+    var unit by rememberSaveable { mutableStateOf(initial?.unit ?: profile.unit) }
+    var raw by rememberSaveable { mutableStateOf(initial?.let { it.unit.decimal(it.amount) }.orEmpty()) }
+    var conversions by rememberSaveable { mutableStateOf(ConversionDraft.forEdit(initial, duplicate)) }
+    val editRevision by rememberSaveable { mutableStateOf(editing?.revision) }
+    val stale = editRevision != editing?.revision
     var note by rememberSaveable { mutableStateOf(initial?.note?.en.orEmpty()) }
     var date by rememberSaveable { mutableStateOf(editing?.date ?: today) }
     var time by rememberSaveable {
@@ -95,7 +99,7 @@ fun AddTransaction(
     }
     var picker by rememberSaveable { mutableStateOf<EntryPicker?>(null) }
     val dismiss = { picker = null }
-    val amount = entryMinorUnits(raw, profile.unit)
+    val amount = entryMinorUnits(raw, unit)
     val transfer = kind == Kind.TRANSFER
     val source = profile.accounts.find { it.id == from }
     val destination = profile.accounts.find { it.id == to }
@@ -115,7 +119,16 @@ fun AddTransaction(
             ?: (starred.firstOrNull() ?: recent.firstOrNull() ?: options.firstOrNull())?.id)
     }
     val category = if (transfer) Category.TRANSFER else profile.categories.find { it.id == chosen }
-    val swap = { val old = from; from = to; to = old }
+    val targets = conversionTargets(
+        unit, kind, source?.unit, destination?.unit, profile.unit,
+        category?.let { profile.budgetUnits[profile.root(it)] }, conversions.inputs.keys
+    )
+    val swap = {
+        val old = from
+        from = to
+        to = old
+        conversions = conversions.reset()
+    }
     // Editing a historical entry may preserve archived references, never introduce them.
     val sourceValid = source != null && (source in accounts || source.id == editing?.accountId)
     val targetValid = !transfer || destination != null && destination != source &&
@@ -123,14 +136,15 @@ fun AddTransaction(
     val payerValid = person != null && (person in members || person.id == editing?.memberId)
     val categoryValid = transfer || category != null && category.kind == kind &&
         (category in options || category.id == editing?.category?.id)
-    val valid = sourceValid && targetValid && payerValid && categoryValid
-    val submit = {
+    val valid = sourceValid && targetValid && payerValid && categoryValid && !stale
+    fun submit(draft: ConversionDraft) {
         if (amount > 0L && valid && category != null) {
             onSave(Entry(
                 id = editing?.id.orEmpty(), kind = kind, amount = amount, category = category,
                 accountId = source.id, toAccountId = if (transfer) destination?.id else null,
                 memberId = person.id, date = date, note = LocalName(note.trim()),
-                time = time, zone = zone, revision = editing?.revision ?: 0L,
+                time = time, zone = zone, revision = editRevision ?: 0L,
+                unit = unit, quotes = draft.quotes(amount, unit),
             ))
         }
     }
@@ -171,21 +185,29 @@ fun AddTransaction(
                         Icon(Icons.Rounded.Close, stringResource(R.string.add_close))
                     }
                 }
-                KindSwitch(kind, availableTransfer) { kind = it }
-                EntryAmount(raw, profile.unit, compact)
+                KindSwitch(kind, availableTransfer) { next ->
+                    if (next != kind) {
+                        kind = next
+                        conversions = conversions.reset()
+                    }
+                }
+                EntryAmount(raw, unit, compact || targets.isNotEmpty()) { picker = EntryPicker.UNIT }
+                if (targets.isNotEmpty()) {
+                    ConversionButton(amount, unit, targets.keys, conversions) { picker = EntryPicker.CONVERSION }
+                }
                 if (transfer) {
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Field(Modifier.weight(1f), Icons.Rounded.AccountBalanceWallet,
-                            stringResource(R.string.add_from), source?.name?.localized() ?: missing) { picker = EntryPicker.SOURCE }
+                            accountTitle(R.string.add_from, source), source?.name?.localized() ?: missing) { picker = EntryPicker.SOURCE }
                         IconButton(onClick = swap, enabled = source in accounts && destination in accounts) {
                             Icon(Icons.Rounded.SwapHoriz, stringResource(R.string.add_swap),
                                 tint = MaterialTheme.colorScheme.primary)
                         }
                         Field(Modifier.weight(1f), Icons.Rounded.AccountBalanceWallet,
-                            stringResource(R.string.add_to), destination?.name?.localized() ?: missing) { picker = EntryPicker.DESTINATION }
+                            accountTitle(R.string.add_to, destination), destination?.name?.localized() ?: missing) { picker = EntryPicker.DESTINATION }
                     }
                 } else if (category != null && categoryValid) {
                     CategoryShortcuts(starred, recent, options.ifEmpty { listOf(category) }, category,
@@ -196,6 +218,7 @@ fun AddTransaction(
                 }
                 if (!valid || !availableTransfer) {
                     val hint = when {
+                        stale -> R.string.fx_stale
                         !sourceValid || !targetValid -> R.string.tx_accounts_required
                         !payerValid -> R.string.tx_payer_required
                         !categoryValid -> R.string.tx_category_required
@@ -208,7 +231,7 @@ fun AddTransaction(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!transfer) {
                         Field(Modifier.weight(1f), Icons.Rounded.AccountBalanceWallet,
-                            stringResource(R.string.add_account), source?.name?.localized() ?: missing) { picker = EntryPicker.SOURCE }
+                            accountTitle(R.string.add_account, source), source?.name?.localized() ?: missing) { picker = EntryPicker.SOURCE }
                     }
                     Field(Modifier.weight(1f), Icons.Rounded.CalendarToday,
                         stringResource(R.string.tx_date_time), "${date.format(shortDate)} · ${time.format(clock)}") { picker = EntryPicker.DATE }
@@ -225,8 +248,15 @@ fun AddTransaction(
             }
         }
         val keypad: @Composable (Modifier) -> Unit = { modifier ->
-            AmountPad(modifier, raw, amount, profile.unit, keyHeight, valid,
-                onEdit = { raw = it }, onSave = submit)
+            AmountPad(modifier, raw, amount, unit, keyHeight, valid,
+                onEdit = {
+                    if (entryMinorUnits(it, unit) != amount) conversions = conversions.reset()
+                    raw = it
+                },
+                onSave = {
+                    if (targets.keys.any { it !in conversions.inputs }) picker = EntryPicker.REVIEW
+                    else submit(conversions)
+                })
         }
         if (split) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
@@ -244,6 +274,23 @@ fun AddTransaction(
     }
 
     when (picker) {
+        EntryPicker.UNIT -> CurrencySheet(unit, dismiss) {
+            if (it != unit) {
+                unit = it
+                // Do not round an incompatible draft when the selected currency has fewer decimals.
+                if (unit.parse(raw.removeSuffix(".")) == null) raw = ""
+                if (unit.scale == 0) raw = raw.removeSuffix(".")
+                conversions = conversions.reset()
+            }
+        }
+        EntryPicker.CONVERSION, EntryPicker.REVIEW -> {
+            val saving = picker == EntryPicker.REVIEW
+            ConversionDialog(amount, unit, targets, conversions, saving, dismiss) { next ->
+                conversions = next
+                dismiss()
+                if (saving) submit(next)
+            }
+        }
         EntryPicker.CATEGORY -> ChoiceSheet(stringResource(R.string.add_categories),
             options, category, { it.transactionLabel(profile) }, dismiss, { chosen = it.id }) { CategoryBadge(it) }
         EntryPicker.SOURCE, EntryPicker.DESTINATION -> {
@@ -255,7 +302,9 @@ fun AddTransaction(
             }
             ChoiceSheet(stringResource(accountTitle), accounts,
                 if (selectingFrom) source else destination,
-                { it.name.localized() }, dismiss, { account ->
+                { it.name.localized() + " · " + it.unit.name }, dismiss, { account ->
+                    val previousFrom = from
+                    val previousTo = to
                     when {
                         selectingFrom && account.id == to -> {
                             to = source?.takeIf { it in accounts }?.id
@@ -270,13 +319,15 @@ fun AddTransaction(
                         selectingFrom -> from = account.id
                         else -> to = account.id
                     }
-                }, detail = { money(profile.accountBalance(it.id), profile.unit) })
+                    if (from != previousFrom || to != previousTo) conversions = conversions.reset()
+                }, detail = { accountSummary(profile, it) })
         }
         EntryPicker.MEMBER -> ChoiceSheet(memberTitle, members,
             person, { it.name.localized() }, dismiss, { member = it.id }) {
             MemberAvatar(it)
         }
         EntryPicker.DATE -> EntryDatePicker(date, time, zone, today, dismiss) { newDate, newTime ->
+            if (date != newDate || time != newTime) conversions = conversions.reset()
             date = newDate
             time = newTime
         }
@@ -315,7 +366,11 @@ private fun KindSwitch(selected: Kind, allowTransfer: Boolean, onChange: (Kind) 
 }
 
 @Composable
-private fun EntryAmount(raw: String, unit: MoneyUnit, compact: Boolean) {
+private fun accountTitle(label: Int, account: Account?): String =
+    stringResource(label) + if (account == null) "" else " · ${account.unit.name}"
+
+@Composable
+private fun EntryAmount(raw: String, unit: MoneyUnit, compact: Boolean, choose: () -> Unit) {
     val locale = appLocale()
     val number = remember(raw, locale) {
         val whole = NumberFormat.getIntegerInstance(locale).format(raw.substringBefore('.').toLongOrNull() ?: 0L)
@@ -327,9 +382,13 @@ private fun EntryAmount(raw: String, unit: MoneyUnit, compact: Boolean) {
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(unit.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(10.dp))
+        TextButton(onClick = choose, contentPadding = PaddingValues(horizontal = 8.dp)) {
+            Text(unit.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.secondary)
+            Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.fx_transaction_unit),
+                tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(4.dp))
         BasicText(text = number, modifier = Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.displayMedium.copy(
                 color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold,

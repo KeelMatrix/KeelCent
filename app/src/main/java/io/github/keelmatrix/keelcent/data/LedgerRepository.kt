@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.Flow
 
 interface LedgerRepository {
     val profiles: Flow<List<Profile>>
-    suspend fun create(name: String, unit: MoneyUnit, account: String, opening: Long): String
+    suspend fun create(name: String, unit: MoneyUnit, account: String, opening: Long, accountUnit: MoneyUnit = unit): String
     suspend fun change(expected: Profile, change: Change)
 }
 
@@ -12,13 +12,13 @@ sealed interface Change {
     data class Rename(val name: String) : Change
     data class Delete(val deleted: Boolean) : Change
     data class Currency(val unit: MoneyUnit) : Change
-    data class Wallet(val id: String?, val name: String, val opening: Long) : Change
+    data class Wallet(val id: String?, val name: String, val opening: Long, val unit: MoneyUnit) : Change
     data class ArchiveWallet(val id: String, val archived: Boolean) : Change
     data class Payer(val id: String?, val name: String) : Change
     data class ArchivePayer(val id: String, val archived: Boolean) : Change
     data class Group(val category: Category) : Change
     data class Favorite(val category: Category) : Change
-    data class Budget(val category: Category, val amount: Long) : Change
+    data class Budget(val category: Category, val amount: Long, val unit: MoneyUnit) : Change
     data class Save(val entry: Entry) : Change
     data class Trash(val entry: Entry, val deleted: Boolean) : Change
 }
@@ -31,15 +31,12 @@ fun Profile.applyChange(change: Change): Profile {
             require(change.deleted != deleted)
             copy(deleted = change.deleted)
         }
-        is Change.Currency -> {
-            require(!currencyLocked)
-            copy(unit = change.unit)
-        }
+        is Change.Currency -> copy(unit = change.unit)
         is Change.Wallet -> {
             val label = LocalName(change.name.trim())
-            if (change.id == null) copy(accounts = accounts + Account(newId(), label, change.opening))
+            if (change.id == null) copy(accounts = accounts + Account(newId(), label, change.opening, unit = change.unit))
             else {
-                require(activeAccounts.any { it.id == change.id })
+                require(activeAccounts.any { it.id == change.id && it.unit == change.unit })
                 copy(accounts = accounts.map {
                     if (it.id == change.id) it.copy(name = label, opening = change.opening) else it
                 })
@@ -71,7 +68,8 @@ fun Profile.applyChange(change: Change): Profile {
         is Change.Budget -> {
             val c = change.category
             require(c in activeCategories && c.parentId == null && c.kind == Kind.EXPENSE)
-            copy(budgets = if (change.amount == 0L) budgets - c else budgets + (c to change.amount))
+            if (change.amount == 0L) copy(budgets = budgets - c, budgetUnits = budgetUnits - c)
+            else copy(budgets = budgets + (c to change.amount), budgetUnits = budgetUnits + (c to change.unit))
         }
         is Change.Save -> Finance.save(this, change.entry)
         is Change.Trash -> Finance.trash(this, change.entry, change.deleted)

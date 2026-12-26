@@ -4,7 +4,7 @@ import java.time.ZoneId
 import kotlin.math.abs
 
 object Finance {
-    fun create(name: String, unit: MoneyUnit, account: String, opening: Long): Profile {
+    fun create(name: String, unit: MoneyUnit, account: String, opening: Long, accountUnit: MoneyUnit = unit): Profile {
         fun starter(icon: Symbol, en: String, ru: String, kind: Kind = Kind.EXPENSE) =
             Category(newId(), kind, LocalName(en, ru), icon, icon)
         val categories = listOf(
@@ -20,7 +20,7 @@ object Finance {
             starter(Symbol.OTHER_INCOME, "Other income", "Прочие доходы", Kind.INCOME)
         )
         return validate(Profile(newId(), LocalName(name.trim()), unit,
-            listOf(Account(newId(), LocalName(account.trim()), opening)),
+            listOf(Account(newId(), LocalName(account.trim()), opening, unit = accountUnit)),
             listOf(Member(newId(), LocalName("Me", "Я"), owner = true)),
             emptyMap(), emptyList(), categories, categories.take(5) + categories[8]))
     }
@@ -53,22 +53,27 @@ object Finance {
         }
         require(activeCategories.any { it.kind == Kind.EXPENSE } && activeCategories.any { it.kind == Kind.INCOME })
         require(favorites.distinct().size == favorites.size && favorites.all { groups[it.id] == it })
-        var limits = 0L
+        require(budgetUnits.keys == budgets.keys)
+        val limits = mutableMapOf<MoneyUnit, Long>()
         budgets.forEach { (c, amount) ->
             require(c.kind == Kind.EXPENSE && c.parentId == null && !c.archived && groups[c.id] == c)
-            require(amount in 1..unit.maximum)
-            limits = Math.addExact(limits, amount)
+            val target = budgetUnits.getValue(c)
+            require(amount in 1..target.maximum)
+            limits[target] = Math.addExact(limits[target] ?: 0, amount)
         }
-        // A conservative bound ensures every account, filtered subset and chart total fits a Long.
-        var gross = 0L
+        // Bound every currency separately, including archived accounts and restorable entries.
+        val gross = mutableMapOf<MoneyUnit, Long>()
+        fun count(currency: MoneyUnit, minor: Long) {
+            gross[currency] = Math.addExact(gross[currency] ?: 0L, minor)
+        }
         accounts.forEach {
-            require(it.opening in -unit.maximum..unit.maximum)
-            gross = Math.addExact(gross, abs(it.opening))
+            require(it.opening in -it.unit.maximum..it.unit.maximum)
+            count(it.unit, abs(it.opening))
         }
         val ids = HashSet<String>()
         for (item in entries.asSequence() + trash.asSequence()) {
             require(item.id.isNotBlank() && ids.add(item.id) && item.revision > 0)
-            require(item.amount in 1..unit.maximum && item.memberId in people && item.accountId in wallets)
+            require(item.amount in 1..item.unit.maximum && item.memberId in people && item.accountId in wallets)
             require(item.note.en.length <= 500 && item.note.ru == item.note.en)
             require(item.date.year in 1900..9999)
             ZoneId.of(item.zone)
@@ -79,7 +84,12 @@ object Finance {
                 require(item.category == groups[item.category.id] && item.category.kind == item.kind)
                 require(item.toAccountId == null)
             }
-            gross = Math.addExact(gross, item.amount)
+            count(item.unit, item.amount)
+            for ((target, quote) in item.quotes) {
+                require(target != item.unit && quote.amount in 1..target.maximum)
+                quote.rate?.let { require(Quote.fromRate(item.amount, item.unit, target, it) == quote) }
+                count(target, quote.amount)
+            }
         }
     }
 
@@ -114,6 +124,7 @@ object Finance {
         return validate(p.copy(
             categories = if (old == null) p.categories + c else p.categories.map(::update),
             budgets = p.budgets.mapKeys { update(it.key) },
+            budgetUnits = p.budgetUnits.mapKeys { update(it.key) },
             favorites = p.favorites.map(::update),
             entries = p.entries.map(::entry), trash = p.trash.map(::entry)
         ))

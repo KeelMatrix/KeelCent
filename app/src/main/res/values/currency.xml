@@ -1,0 +1,31 @@
+<resources>
+    <string name="fx_search">Code or currency name</string>
+    <string name="fx_clear">Clear search</string>
+    <string name="fx_no_matches">No matching currencies</string>
+    <string name="fx_account_unit">Account currency</string>
+    <string name="fx_account_fixed">This account keeps its currency. Add a separate account for another currency.</string>
+    <string name="fx_incomplete_balance">Partial balance. Some account amounts are missing.</string>
+    <string name="fx_partial">%1$s · Partial balance</string>
+    <string name="fx_sent">Sent</string>
+    <string name="fx_received">Received</string>
+    <string name="fx_reporting">Reports</string>
+    <string name="fx_budget">Budget</string>
+    <string name="fx_historical">Saved conversion</string>
+    <string name="fx_enter_amount">Enter an amount to add a conversion</string>
+    <string name="fx_needed">Add conversion · %1$s</string>
+    <string name="fx_reset">Previous conversions cleared. Review new amounts.</string>
+    <string name="fx_edit">Edit conversions</string>
+    <string name="fx_title">Convert %1$s</string>
+    <string name="fx_explain">Enter the exact amount or the rate used for this transaction. Leave it blank to add later.</string>
+    <string name="fx_incomplete">Missing conversions are excluded from the affected totals until you add them.</string>
+    <string name="fx_save_pending">Save with missing amounts</string>
+    <string name="fx_use_amount">Use amount</string>
+    <string name="fx_use_rate">Use rate</string>
+    <string name="fx_per_unit">Rate for 1 %1$s</string>
+    <string name="fx_converted">Converted amount</string>
+    <string name="fx_invalid">Enter a positive value that gives a valid amount in %1$s.</string>
+    <string name="fx_stale">This transaction changed. Close and reopen it before editing.</string>
+    <string name="fx_transaction_unit">Transaction currency</string>
+    <string name="fx_pending_unit">%1$s pending</string>
+    <string name="fx_original">Original currency</string>
+</resources>

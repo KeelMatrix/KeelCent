@@ -17,10 +17,17 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class MigrationTest {
     @Test
-    fun migratePopulatedLedger() = runBlocking(Dispatchers.IO) {
+    fun migratePopulatedVersionOne() = migrate(1, MoneyUnit.KWD)
+
+    @Test
+    fun migratePopulatedVersionTwo() {
+        for (unit in listOf(MoneyUnit.JPY, MoneyUnit.KZT, MoneyUnit.KWD)) migrate(2, unit)
+    }
+
+    private fun migrate(version: Int, unit: MoneyUnit) = runBlocking(Dispatchers.IO) {
         val context: Context = RuntimeEnvironment.getApplication()
         val file = "migrate.db"
-        val path = "/${KeelDatabase::class.java.name}/1.json"
+        val path = "/${KeelDatabase::class.java.name}/$version.json"
         val schema = checkNotNull(javaClass.getResourceAsStream(path)).bufferedReader().use { it.readText() }
         val tables = JSONObject(schema).getJSONObject("database").getJSONArray("entities")
         try {
@@ -36,22 +43,32 @@ class MigrationTest {
                 val meta = "1, 'me', 1, 'me', 1, NULL"
                 sql.execSQL("INSERT INTO identities VALUES ('me',NULL,$meta)")
                 sql.execSQL("INSERT INTO local_actor VALUES (1,'me')")
-                sql.execSQL("INSERT INTO profiles VALUES ('p','Travel','KWD','me',$meta)")
+                sql.execSQL("INSERT INTO profiles VALUES ('p','Travel','${unit.name}','me',$meta)")
                 sql.execSQL("INSERT INTO members VALUES ('m','p','Me','Я','me',NULL,$meta)")
-                sql.execSQL("INSERT INTO accounts VALUES ('a','p','Cash',1000,'KWD',NULL,$meta)")
+                sql.execSQL("INSERT INTO accounts VALUES ('a','p','Cash',1000,'${unit.name}',NULL,$meta)")
                 sql.execSQL("INSERT INTO categories VALUES ('c','p','Cafe','Кафе','EXPENSE',NULL,'DINING','DINING',NULL,$meta)")
                 sql.execSQL("INSERT INTO categories VALUES ('i','p','Pay','Доход','INCOME',NULL,'SALARY','SALARY',NULL,$meta)")
-                sql.execSQL("INSERT INTO entries VALUES ('e','p','EXPENSE',125,'KWD','c','a',NULL,'m',20000,0,'UTC','Tea',$meta)")
-                sql.version = 1
+                sql.execSQL("INSERT INTO entries VALUES ('e','p','EXPENSE',125,'${unit.name}','c','a',NULL,'m',20000,0,'UTC','Tea',$meta)")
+                sql.execSQL("INSERT INTO entries VALUES ('d','p','INCOME',999,'${unit.name}','i','a',NULL,'m',19999,1,'UTC','Deleted',1,'me',2,'me',2,2)")
+                sql.execSQL("INSERT INTO budgets VALUES ('b','p','c',750,'${unit.name}',$meta)")
+                sql.execSQL("INSERT INTO favorites VALUES ('f','p','c',0,$meta)")
+                sql.version = version
             }
             val db = KeelDatabase.open(context, file)
             try {
                 val profile = LedgerStore(db).profiles.first().single()
-                assertEquals(MoneyUnit.KWD, profile.unit)
-                assertEquals(875L, profile.balance)
+                assertEquals(unit, profile.unit)
+                assertEquals(unit, profile.accounts.single().unit)
+                assertEquals(unit, profile.entries.single().unit)
+                assertEquals(unit, profile.trash.single().unit)
+                assertEquals(2L, profile.trash.single().revision)
+                assertEquals(999L, profile.trash.single().amount)
+                assertEquals(unit, profile.budgetUnit(profile.favorites.single()))
+                assertEquals(750L, profile.budgets.values.single())
+                assertEquals(mapOf(unit to 875L), profile.balances)
                 assertEquals("Tea", profile.entries.single().note.en)
                 assertEquals(profile.members.single().id, profile.entries.single().memberId)
-                assertEquals(2, db.openHelper.readableDatabase.version)
+                assertEquals(3, db.openHelper.readableDatabase.version)
             } finally {
                 db.close()
             }

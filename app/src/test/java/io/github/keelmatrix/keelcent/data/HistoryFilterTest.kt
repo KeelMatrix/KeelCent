@@ -14,7 +14,7 @@ class HistoryFilterTest {
     private val cafe = Category("cafe", Kind.EXPENSE, LocalName("Cafe", "Кафе"),
         Symbol.DINING, Symbol.GROCERIES, parentId = dining.id)
     private val lunch = Entry(
-        id = "1", kind = Kind.EXPENSE, amount = 1250, category = dining,
+        id = "1", kind = Kind.EXPENSE, amount = 1250, unit = MoneyUnit.USD, category = dining,
         accountId = "1", toAccountId = null, memberId = "1", date = today,
         note = LocalName("Lunch at the park", "Обед в парке")
     )
@@ -27,8 +27,8 @@ class HistoryFilterTest {
     private val profile = Profile(
         id = "1", name = LocalName("Test"), unit = MoneyUnit.USD,
         accounts = listOf(
-            Account("1", LocalName("Card", "Карта"), 20000),
-            Account("2", LocalName("Savings", "Сбережения"), 0)
+            Account("1", LocalName("Card", "Карта"), 20000, unit = MoneyUnit.USD),
+            Account("2", LocalName("Savings", "Сбережения"), 0, unit = MoneyUnit.USD)
         ),
         categories = listOf(dining, cafe),
         members = listOf(Member("1", LocalName("Max", "Макс")), Member("2", LocalName("Peter", "Пётр"))),
@@ -46,7 +46,7 @@ class HistoryFilterTest {
     @Test
     fun drilledCategoryAndMemberMatchMonthlyReportTotals() {
         val expenses = HistoryFilter(month = january, kind = Kind.EXPENSE)
-        assertEquals(3120L, expenses.entries(profile).total(Kind.EXPENSE))
+        assertEquals(3120L, expenses.entries(profile).total(Kind.EXPENSE, MoneyUnit.USD))
         val drill = expenses.copy(category = dining)
         assertEquals(listOf(secondLunch, lunch), drill.entries(profile))
         assertEquals(listOf(lunch), drill.copy(memberId = "1").entries(profile))
@@ -82,7 +82,7 @@ class HistoryFilterTest {
         val data = profile.copy(
             entries = listOf(child, transfer, lunch, previous),
             categories = listOf(dining, archived),
-            budgets = mapOf(dining to 5000L),
+            budgets = mapOf(dining to 5000L), budgetUnits = mapOf(dining to MoneyUnit.USD),
             trash = listOf(lunch.copy(id = "5"))
         )
         val summary = data.monthSummary(january)
@@ -108,12 +108,15 @@ class HistoryFilterTest {
     @Test
     fun amountSearchUsesCurrencyPrecision() {
         val filter = HistoryFilter(january)
-        val dinar = profile.copy(unit = MoneyUnit.KWD)
-        assertEquals(listOf(lunch), filter.entries(dinar, "1,250"))
-        assertTrue(filter.entries(dinar, "12.50").isEmpty())
-        val yen = profile.copy(unit = MoneyUnit.JPY)
-        assertEquals(listOf(lunch), filter.entries(yen, "1250"))
-        assertTrue(filter.entries(yen, "12.50").isEmpty())
+        val dinar = lunch.copy(unit = MoneyUnit.KWD)
+        val yen = lunch.copy(id = "y", unit = MoneyUnit.JPY)
+        val mixed = profile.copy(entries = listOf(lunch, dinar, yen))
+        assertEquals(listOf(dinar), filter.entries(mixed, "1,250"))
+        assertEquals(listOf(yen), filter.entries(mixed, "JPY 1250"))
+        assertEquals(listOf(lunch), filter.entries(mixed, "12.50"))
+        assertEquals(listOf(lunch), filter.copy(unit = MoneyUnit.USD).entries(mixed))
+        assertEquals(listOf(dinar, yen), filter.copy(missingIn = MoneyUnit.USD).entries(mixed))
+        assertEquals(listOf(yen), filter.copy(originalUnit = MoneyUnit.JPY).entries(mixed))
     }
 
     @Test

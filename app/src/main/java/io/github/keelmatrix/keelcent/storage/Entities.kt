@@ -1,5 +1,6 @@
 package io.github.keelmatrix.keelcent.storage
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -28,7 +29,8 @@ data class ActorRow(@PrimaryKey val slot: Int = 1, val identityId: String)
 ], indices = [Index("ownerId")])
 data class ProfileRow(
     @PrimaryKey val id: String, val name: String, val currency: String, val ownerId: String,
-    @Embedded val audit: Audit
+    @Embedded val audit: Audit,
+    @ColumnInfo(defaultValue = "2") val scale: Int
 )
 
 @Entity(tableName = "accounts", foreignKeys = [
@@ -39,7 +41,8 @@ data class ProfileRow(
 data class AccountRow(
     @PrimaryKey val id: String, val profileId: String,
     val name: String, val opening: Long, val currency: String, val archivedAt: Long?,
-    @Embedded val audit: Audit
+    @Embedded val audit: Audit,
+    @ColumnInfo(defaultValue = "2") val scale: Int
 )
 
 @Entity(tableName = "members", foreignKeys = [
@@ -89,7 +92,9 @@ data class EntryRow(
     val kind: String, val amount: Long, val currency: String, val categoryId: String?,
     val accountId: String, val toAccountId: String?, val payerId: String,
     val localDay: Long, val nanoOfDay: Long, val zone: String, val note: String,
-    @Embedded val audit: Audit
+    @Embedded val audit: Audit,
+    @ColumnInfo(defaultValue = "2") val scale: Int,
+    @ColumnInfo(defaultValue = "''") val quotes: String
 )
 
 @Entity(tableName = "budgets", foreignKeys = [
@@ -102,7 +107,8 @@ data class EntryRow(
 data class BudgetRow(
     @PrimaryKey val id: String, val profileId: String,
     val categoryId: String, val amount: Long, val currency: String,
-    @Embedded val audit: Audit
+    @Embedded val audit: Audit,
+    @ColumnInfo(defaultValue = "2") val scale: Int
 )
 
 @Entity(tableName = "favorites", foreignKeys = [

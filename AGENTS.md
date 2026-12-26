@@ -2,14 +2,14 @@
 
 ## Scope and safety
 
-Milestone 3 covers the offline financial engine and durable local records. The owner approved Room, the data model, all ten product recommendations and version 0.2.0. Preserve the Indigo interface, both languages, themes and side-by-side variants. Never change cloud infrastructure, deploy rules or add authentication, synchronization, production resources, monitoring, billing or CI/CD in this milestone.
+Milestone 4 covers independent currencies, authentication and owner-only development cloud sync. Preserve Indigo, English and Russian, and the two development variants. Complete and test populated Room migrations before connecting sync. Use only the existing development project. Never enable billing, telemetry, production resources or CI/CD. Use isolated synthetic profiles and never inspect or upload private records for testing.
 
 **Standing rule for every milestone.** Once the user approves a milestone's scope, complete implementation, debugging, tests, documentation, validated commits, pushes and delivery autonomously. Make reasonable decisions independently and explain them transparently. Avoid intermediate approval checkpoints. Ask only for genuine blockers, necessary human actions or authorization beyond the agreed scope. Stop after delivering the verified milestone and await approval for the next one.
 
 * Fresh installs start without financial records. Keep sample ledgers in tests and development previews only. Preserve user interface preferences through upgrades. Never turn prototype examples into user records.
 * Preserve amounts in their original currency with exact fractional precision. Remove the fixed conversion and universal storage currency. No invented exchange rates. Keep transfers atomic, within one profile, and out of income and spending.
 * Preserve history through archival and recoverable transaction deletion. Treat changes to referenced records carefully. Never use destructive migration, clear application data or uninstall to make a test pass. Document schema versions, migrations and verified test commands as implementation progresses.
-* Keep authentication and reconciliation for Milestone 4, sharing and permissions for 5, currency exchange and advanced budgeting for 6, enhanced analytics for 7, exports and backups for 8, hardening for 9 and production distribution for 10. Distinguish scheduled features from defects and actual limitations. Wait for explicit approval before Milestone 4.
+* Wait for approval before Milestone 5 (sharing, permissions and transaction history). Automated rates, advanced budgets and recurrence belong to 6, analytics to 7, exports and backups to 8, hardening to 9 and private distribution to 10. Distinguish scheduled work from actual defects.
 
 * Start with the relevant files below. Avoid broad scans, sibling repositories, repeated equivalent commands and unrelated edits. Limit routine repository state checks to four commands. Use RTK where helpful, especially for noisy output, and bound fallback logs to relevant errors.
 * Use the installed Caveman skills when relevant for concise communication, review, commits and summaries. Never compress instructions, source or project configuration. Keep public docs platform-neutral. Present user-facing commands as one-liners.
@@ -27,9 +27,9 @@ Read `docs/development.md` for the portable toolchain, side-by-side APKs, device
 
 ## Ledger decisions
 
-Read `docs/ledger.md` before changing the schema, a currency or a financial invariant. Version 0.2.0 uses schema 2. Migration 1 to 2 adds the chronological index. The first database upgrade was exercised on a populated development build. The migration test opens records from the actual committed version 1 schema.
+Read `docs/ledger.md` before changing the schema, a currency or a financial invariant. The incoming version 0.2.0 uses schema 2. Migration 1 to 2 adds the chronological index. The first database upgrade was exercised on a populated development build. The migration test opens records from the actual committed version 1 schema.
 
-Preserve one currency per profile through Milestone 5. Treat profile default currency and display language independently. Nonzero opening balances, budgets or entries including Trash lock the profile currency. Negative balances are valid. Confirm opening corrections. Require one active account and a local owner. A payer label grants no permissions. Include archived account balances and let restoration retain historical references. Retain Trash until a later approved retention policy.
+Keep original currency and precision per record. Preferences do not relabel earlier amounts. Keep budgets and account balances separated by currency and distinguish partial totals when a manual conversion is missing. Negative balances are valid. Confirm opening corrections. Require one active account and a local owner. A payer label grants no permissions. Include archived account balances and let restoration retain historical references. Retain Trash until a later approved retention policy.
 
 ## Source map
 

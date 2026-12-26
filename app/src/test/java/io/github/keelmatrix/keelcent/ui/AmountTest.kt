@@ -1,10 +1,12 @@
 package io.github.keelmatrix.keelcent.ui
 
 import io.github.keelmatrix.keelcent.data.MoneyUnit
-import io.github.keelmatrix.keelcent.data.MoneyUnit.JPY
-import io.github.keelmatrix.keelcent.data.MoneyUnit.KWD
-import io.github.keelmatrix.keelcent.data.MoneyUnit.KZT
-import io.github.keelmatrix.keelcent.data.MoneyUnit.USD
+import io.github.keelmatrix.keelcent.data.MoneyUnit.Companion.JPY
+import io.github.keelmatrix.keelcent.data.MoneyUnit.Companion.KWD
+import io.github.keelmatrix.keelcent.data.MoneyUnit.Companion.KZT
+import io.github.keelmatrix.keelcent.data.MoneyUnit.Companion.USD
+import io.github.keelmatrix.keelcent.data.Kind
+import io.github.keelmatrix.keelcent.data.Quote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -12,6 +14,43 @@ import java.text.DecimalFormatSymbols
 import java.util.Locale
 
 class AmountTest {
+    @Test
+    fun independentTransferLegsAndNoImplicitReportingLeg() {
+        val targets = conversionTargets(KWD, Kind.TRANSFER, USD, JPY, KZT, KZT, emptySet())
+        assertEquals(listOf(USD, JPY), targets.keys.toList())
+        val draft = ConversionDraft(mapOf(
+            USD to QuoteInput("20.46"),
+            JPY to QuoteInput("305,7", byRate = true)
+        ))
+        assertEquals(mapOf(USD to Quote(2046L), JPY to Quote(3057L, "305.7")), draft.quotes(10_000L, KWD))
+        assertEquals(emptyMap<MoneyUnit, Quote>(), draft.reset().quotes(20_000L, KWD))
+        assertEquals(true, draft.reset().cleared)
+    }
+
+    @Test
+    fun oneConversionCoversAccountAndBudgetWithoutGuessingMissingReports() {
+        val targets = conversionTargets(USD, Kind.EXPENSE, KZT, null, JPY, KZT, setOf(KWD))
+        assertEquals(listOf(KZT, JPY, KWD), targets.keys.toList())
+        assertEquals(2, targets.getValue(KZT).size)
+        val known = ConversionDraft(mapOf(KZT to QuoteInput("4321,05"))).quotes(101L, USD)
+        assertEquals(432105L, known.getValue(KZT).amount)
+        assertNull(known[JPY])
+        assertNull(known[KWD])
+    }
+
+    @Test
+    fun currencyScaleAndRateValidationDoNotUseFloatingPoint() {
+        val clf = MoneyUnit.valueOf("CLF")
+        assertEquals("0.0001", press(".00019", clf))
+        assertEquals(1L, QuoteInput("0,0001").resolve(1, USD, clf)?.amount)
+        assertNull(QuoteInput("0.00011").resolve(1, USD, clf))
+        assertNull(QuoteInput("1.0").resolve(1, USD, JPY))
+        assertNull(QuoteInput("0", true).resolve(10, USD, KZT))
+        assertNull(QuoteInput("-7", true).resolve(10, USD, KZT))
+        assertNull(QuoteInput("1.0", true).resolve(10, USD, USD))
+        assertEquals(2L, QuoteInput("2.5", true).resolve(100, USD, JPY)?.amount)
+    }
+
     private val russian = Locale.forLanguageTag("ru-RU")
 
     private fun press(keys: String, currency: MoneyUnit = USD): String =

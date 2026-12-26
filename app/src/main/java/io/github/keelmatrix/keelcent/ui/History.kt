@@ -129,9 +129,9 @@ fun History(
                     }
                 }
                 groups.forEach { (day, entries) ->
-                    item(key = day.toString()) { DayHeading(day, today, entries, profile.unit) }
+                    item(key = day.toString()) { DayHeading(day, today, entries, filter.unit) }
                     items(entries, key = { it.id }) { entry ->
-                        TransactionRow(profile, entry) {
+                        TransactionRow(profile, entry, reportUnit = filter.unit) {
                             focus.clearFocus()
                             onEntry(entry)
                         }
@@ -143,7 +143,7 @@ fun History(
 }
 
 @Composable
-private fun DayHeading(day: LocalDate, today: LocalDate, entries: List<Entry>, unit: MoneyUnit) {
+private fun DayHeading(day: LocalDate, today: LocalDate, entries: List<Entry>, reportUnit: MoneyUnit?) {
     val date = when (day) {
         today -> stringResource(R.string.history_today)
         today.minusDays(1) -> stringResource(R.string.history_yesterday)
@@ -158,13 +158,19 @@ private fun DayHeading(day: LocalDate, today: LocalDate, entries: List<Entry>, u
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
         )
-        if (entries.size > 1 && entries.any { it.kind != Kind.TRANSFER }) {
-            val net = entries.total(Kind.INCOME) - entries.total(Kind.EXPENSE)
-            Text(
-                (if (net > 0) "+" else "") + money(net, unit),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        if (entries.size > 1) {
+            // A report drill-down uses its priced rows. Regular History totals original amounts separately.
+            val byUnit = remember(entries, reportUnit) {
+                entries.filter { it.kind != Kind.TRANSFER }.groupBy { reportUnit ?: it.unit }
+            }
+            Column(Modifier.fillMaxWidth(.58f), horizontalAlignment = Alignment.End) {
+                byUnit.forEach { (unit, rows) ->
+                    val net = Math.subtractExact(rows.total(Kind.INCOME, unit), rows.total(Kind.EXPENSE, unit))
+                    Fitted((if (net > 0) "+" else "") + money(net, unit),
+                        MaterialTheme.typography.labelLarge.copy(color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.End))
+                }
+            }
         }
     }
 }
@@ -195,6 +201,21 @@ private fun HistoryFilters(
         Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        val conversion = filter.unit ?: filter.missingIn
+        if (conversion != null) {
+            FilterChip(
+                selected = true,
+                onClick = { onChange(filter.copy(unit = null, missingIn = null)) },
+                label = {
+                    Text(stringResource(if (filter.missingIn != null) R.string.fx_missing_in
+                        else R.string.fx_valued_in, conversion.name))
+                },
+                shape = RoundedCornerShape(50),
+                trailingIcon = {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.fx_remove_conversion), Modifier.size(16.dp))
+                }
+            )
+        }
         if (filter.kind != null) {
             FilterChip(
                 selected = true,
@@ -210,6 +231,15 @@ private fun HistoryFilters(
             stringResource(R.string.history_period), stringResource(R.string.history_all_periods),
             months, filter.month, { monthName(it) }
         ) { onChange(filter.copy(month = it)) }
+        val originals = remember(profile.entries) {
+            profile.entries.map { it.unit }.distinct().sortedBy { it.name }
+        }
+        if (originals.size > 1 || filter.originalUnit != null || originals.singleOrNull()?.let { it != profile.unit } == true) {
+            HistoryMenu(
+                stringResource(R.string.fx_currency), stringResource(R.string.fx_all_originals),
+                originals, filter.originalUnit, { it.name }
+            ) { onChange(filter.copy(originalUnit = it)) }
+        }
         HistoryMenu(
             stringResource(R.string.history_member), stringResource(R.string.history_all_members),
             profile.members, profile.members.find { it.id == filter.memberId },

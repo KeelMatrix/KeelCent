@@ -1,0 +1,31 @@
+<resources>
+    <string name="fx_search">Код или название валюты</string>
+    <string name="fx_clear">Очистить поиск</string>
+    <string name="fx_no_matches">Валюта не найдена</string>
+    <string name="fx_account_unit">Валюта счёта</string>
+    <string name="fx_account_fixed">Валюта счёта постоянна. Для другой валюты создайте отдельный счёт.</string>
+    <string name="fx_incomplete_balance">Баланс неполный. Для части операций не указаны суммы в валюте счёта.</string>
+    <string name="fx_partial">%1$s · Неполный баланс</string>
+    <string name="fx_sent">Списано</string>
+    <string name="fx_received">Зачислено</string>
+    <string name="fx_reporting">Отчёты</string>
+    <string name="fx_budget">Бюджет</string>
+    <string name="fx_historical">Сохранённый пересчёт</string>
+    <string name="fx_enter_amount">Для пересчёта введите сумму</string>
+    <string name="fx_needed">Указать пересчёт · %1$s</string>
+    <string name="fx_reset">Прежний пересчёт сброшен. Проверьте новые суммы.</string>
+    <string name="fx_edit">Изменить пересчёт</string>
+    <string name="fx_title">Пересчёт %1$s</string>
+    <string name="fx_explain">Укажите фактическую сумму или курс на момент операции. Поле можно заполнить позже.</string>
+    <string name="fx_incomplete">Пока пересчёт не указан, соответствующие итоги будут неполными.</string>
+    <string name="fx_save_pending">Сохранить без пересчёта</string>
+    <string name="fx_use_amount">Указать сумму</string>
+    <string name="fx_use_rate">Указать курс</string>
+    <string name="fx_per_unit">Курс за 1 %1$s</string>
+    <string name="fx_converted">Сумма после пересчёта</string>
+    <string name="fx_invalid">Введите положительное значение, чтобы получить допустимую сумму в %1$s.</string>
+    <string name="fx_stale">Операция изменилась. Закройте её и откройте снова.</string>
+    <string name="fx_transaction_unit">Валюта операции</string>
+    <string name="fx_pending_unit">%1$s · нет пересчёта</string>
+    <string name="fx_original">Исходная валюта</string>
+</resources>

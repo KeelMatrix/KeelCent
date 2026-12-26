@@ -38,12 +38,9 @@ fun Home(
 ) {
     val month = YearMonth.from(today)
     val summary = remember(profile, month) { profile.monthSummary(month) }
-    val expenses = summary.spent
-    val limit = profile.budgets.values.checkedSum()
-    val top = remember(summary, profile.budgets) {
-        profile.budgets.filterValues { it > 0L }
-            .map { (category, _) -> category to (summary.categories[category] ?: 0L) }
-            .sortedByDescending { it.second }.take(3)
+    val budgets = remember(profile, month) {
+        if (profile.budgets.isEmpty()) emptyList()
+        else profile.budgetSections(month).filter { it.limit > 0L }
     }
     LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
         item {
@@ -71,52 +68,23 @@ fun Home(
                     }
                 }
             }
-            Balance(profile, month, summary, masked, onMask, { onPanel(Panel.ACCOUNTS) }) {
-                onFilter(HistoryFilter(month, it))
-            }
+            Balance(profile, month, summary, masked, onMask, { onPanel(Panel.ACCOUNTS) }, onFilter)
             Spacer(Modifier.height(14.dp))
             Surface(shape = RoundedCornerShape(22.dp)) {
                 Column(Modifier.padding(horizontal = 18.dp).padding(top = 10.dp, bottom = 12.dp)) {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .clickable { onPanel(Panel.BUDGETS) }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(if (limit == 0L) R.string.no_budget else if (expenses > limit) R.string.over_budget else R.string.remaining),
+                    if (budgets.isEmpty()) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onPanel(Panel.BUDGETS) },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.no_budget), Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleMedium)
-                            if (limit > 0) {
-                                Spacer(Modifier.height(4.dp))
-                                Fitted(money(kotlin.math.abs(limit - expenses), profile.unit),
-                                    MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                                        color = if (expenses > limit) Kind.EXPENSE.color() else MaterialTheme.colorScheme.onSurface))
-                            }
+                            Icon(Icons.Rounded.ChevronRight, stringResource(R.string.budgets),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Icon(Icons.Rounded.ChevronRight, stringResource(R.string.budgets),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (limit > 0) {
-                        Progress(expenses, limit, Indigo, 8)
-                        Spacer(Modifier.height(7.dp))
-                        Text(stringResource(R.string.spent_of, money(expenses, profile.unit), money(limit, profile.unit)),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (top.isNotEmpty()) Spacer(Modifier.height(8.dp))
-                        top.forEach { (category, spent) ->
-                            val budget = profile.budgets.getValue(category)
-                            Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(RoundedCornerShape(10.dp))
-                                .clickable { onFilter(HistoryFilter(month, Kind.EXPENSE, category)) },
-                                verticalAlignment = Alignment.CenterVertically) {
-                                CategoryBadge(category, 32.dp)
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(category.label(), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(money(spent, profile.unit), style = MaterialTheme.typography.labelLarge,
-                                            color = if (spent > budget) Kind.EXPENSE.color() else MaterialTheme.colorScheme.onSurface)
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                    Progress(spent, budget, category.color(), 4)
-                                }
-                            }
+                    budgets.forEachIndexed { index, group ->
+                        if (index != 0) HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                        HomeBudget(profile, group, { onPanel(Panel.BUDGETS) }) {
+                            onFilter(HistoryFilter(month, Kind.EXPENSE, it, unit = group.unit))
                         }
                     }
                 }
@@ -157,6 +125,56 @@ fun Home(
 }
 
 @Composable
+private fun HomeBudget(
+    profile: Profile, group: BudgetSection, open: () -> Unit, drill: (Category) -> Unit
+) {
+    val limit = group.limit
+    val expenses = group.total
+    val top = group.categories.filter { it in profile.budgets }
+        .sortedByDescending { group.spent.getValue(it) }.take(3)
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        .clickable(onClick = open).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            val title = if (expenses > limit) R.string.over_budget else R.string.remaining
+            Text(stringResource(title) + " · " + group.unit.name, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Fitted(money(kotlin.math.abs(limit - expenses), group.unit),
+                MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                    color = if (expenses > limit) Kind.EXPENSE.color() else MaterialTheme.colorScheme.onSurface))
+        }
+        Icon(Icons.Rounded.ChevronRight, stringResource(R.string.budgets),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Progress(expenses, limit, Indigo, 8)
+    Spacer(Modifier.height(7.dp))
+    Text(stringResource(R.string.spent_of, money(expenses, group.unit), money(limit, group.unit)),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (group.pending > 0) Text(stringResource(R.string.fx_budget_pending, group.pending),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    Spacer(Modifier.height(8.dp))
+    top.forEach { category ->
+        val spent = group.spent.getValue(category)
+        val budget = profile.budgets.getValue(category)
+        Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(RoundedCornerShape(10.dp))
+            .clickable { drill(category) }, verticalAlignment = Alignment.CenterVertically) {
+            CategoryBadge(category, 32.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(category.label(), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Fitted(money(spent, group.unit), MaterialTheme.typography.labelLarge.copy(
+                        color = if (spent > budget) Kind.EXPENSE.color() else MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.End), Modifier.widthIn(max = 154.dp))
+                }
+                Spacer(Modifier.height(6.dp))
+                Progress(spent, budget, category.color(), 4)
+            }
+        }
+    }
+}
+
+@Composable
 private fun Progress(spent: Long, limit: Long, color: Color, height: Int) {
     val value by animateFloatAsState((spent.toFloat() / limit).coerceIn(0f, 1f), label = "budget")
     Box(Modifier.fillMaxWidth().height(height.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)) {
@@ -167,7 +185,7 @@ private fun Progress(spent: Long, limit: Long, color: Color, height: Int) {
 @Composable
 private fun Balance(
     profile: Profile, month: YearMonth, summary: MonthSummary, masked: Boolean, onMask: () -> Unit,
-    accounts: () -> Unit, filter: (Kind) -> Unit
+    accounts: () -> Unit, filter: (HistoryFilter) -> Unit
 ) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF504CCE))) {
         Canvas(Modifier.matchParentSize()) {
@@ -179,7 +197,8 @@ private fun Balance(
         }
         Column(Modifier.padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.total_balance), style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                Text(stringResource(if (profile.balances.size > 1) R.string.fx_balances else R.string.total_balance),
+                    Modifier.widthIn(max = 146.dp), style = MaterialTheme.typography.bodyMedium, color = Color.White)
                 IconButton(onClick = onMask) {
                     Icon(if (masked) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         stringResource(if (masked) R.string.show_balance else R.string.hide_balance),
@@ -188,18 +207,36 @@ private fun Balance(
                 Spacer(Modifier.weight(1f))
                 Text(monthName(month), style = MaterialTheme.typography.labelMedium, color = Color.White)
             }
-            Fitted(if (masked) "••••••" else money(profile.balance, profile.unit),
-                MaterialTheme.typography.headlineLarge.copy(fontSize = 37.sp, fontWeight = FontWeight.Bold,
-                    letterSpacing = (-1).sp, color = Color.White),
-                Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.accounts), onClick = accounts)
-                    .heightIn(min = 48.dp), min = 17)
+            val units = profile.balances.keys.sortedWith(
+                compareByDescending<MoneyUnit> { it == profile.unit }.thenBy { it.name })
+            for (unit in units) {
+                val missing = profile.pending(unit)
+                Row(Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.accounts),
+                    onClick = accounts).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (units.size > 1 || unit != profile.unit) {
+                        Text(unit.name, Modifier.padding(end = 12.dp),
+                            color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    }
+                    Fitted(if (masked) "••••••" else money(profile.balances.getValue(unit), unit),
+                        MaterialTheme.typography.headlineLarge.copy(
+                            fontSize = if (units.size > 1) 27.sp else 37.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = (-1).sp, color = Color.White),
+                        Modifier.weight(1f), min = 14)
+                }
+                if (missing > 0) Text(stringResource(R.string.fx_partial_balance, missing),
+                    style = MaterialTheme.typography.bodySmall, color = Color.White)
+            }
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.22f))
             Spacer(Modifier.height(7.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(Kind.INCOME, Kind.EXPENSE).forEach { kind ->
                     val income = kind == Kind.INCOME
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { filter(kind) }
+                    val missing = if (income) summary.missingIncome else summary.missingExpenses
+                    val originals = if (income) summary.incomeByUnit else summary.spendingByUnit
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable {
+                        filter(HistoryFilter(month, kind, unit = profile.unit))
+                    }
                         .padding(vertical = 5.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (income) Icons.Rounded.SouthWest else Icons.Rounded.NorthEast, null,
@@ -212,6 +249,23 @@ private fun Balance(
                         Fitted(if (masked) "••••" else money(if (income) summary.income else summary.spent, profile.unit),
                             MaterialTheme.typography.titleMedium.copy(color = Color.White, textAlign = TextAlign.Start),
                             Modifier.fillMaxWidth())
+                        if (missing > 0) {
+                            Text(stringResource(R.string.fx_pending_count, missing),
+                                Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable {
+                                    filter(HistoryFilter(month, kind, missingIn = profile.unit))
+                                }.padding(vertical = 8.dp),
+                                color = Color.White, style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.fx_originals), color = Color.White,
+                                style = MaterialTheme.typography.labelSmall)
+                            originals.forEach { (unit, amount) ->
+                                Fitted(if (masked) "••••" else money(amount, unit),
+                                    MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                                    Modifier.fillMaxWidth().clickable {
+                                        filter(HistoryFilter(month, kind, originalUnit = unit))
+                                    }.padding(vertical = 4.dp))
+                            }
+                        }
                     }
                 }
             }

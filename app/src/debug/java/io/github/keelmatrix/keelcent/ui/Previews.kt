@@ -23,7 +23,7 @@ private fun previewLedger(russian: Boolean): Profile {
     fun amount(dollars: String, tenge: String) = requireNotNull(unit.parse(text(dollars, tenge)))
     val initial = Finance.create(text("Household", "Дом в Алматы"), unit,
         text("Daily card", "Основная карта"), amount("1230.21", "480640"))
-    val savings = Account("savings", LocalName(text("Savings", "Сбережения")), amount("6350", "1710250"))
+    val savings = Account("savings", LocalName(text("Savings", "Сбережения")), amount("6350", "1710250"), unit = unit)
     val partner = Member("partner", LocalName(text("Mia", "Дана")))
     val owner = initial.members.single().copy(name = LocalName(text("Alex", "Аян")))
     fun category(symbol: Symbol) = if (symbol == Symbol.TRANSFER) Category.TRANSFER
@@ -39,10 +39,11 @@ private fun previewLedger(russian: Boolean): Profile {
             category(Symbol.SHOPPING) to amount("380", "62000"),
         )
     )
+    ledger = ledger.copy(budgetUnits = ledger.budgets.keys.associateWith { unit })
     fun record(days: Long, symbol: Symbol, value: Long, note: String = "", payer: Member = owner) {
         val c = category(symbol)
         ledger = Finance.save(ledger, Entry(
-            id = "", kind = c.kind, amount = value, category = c, accountId = initial.accounts.single().id,
+            id = "", kind = c.kind, unit = unit, amount = value, category = c, accountId = initial.accounts.single().id,
             toAccountId = savings.id.takeIf { c.kind == Kind.TRANSFER }, memberId = payer.id,
             date = day.minusDays(days), note = LocalName(note), time = LocalTime.of(12, 30),
             zone = text("America/New_York", "Asia/Almaty")
@@ -107,7 +108,7 @@ fun AddDark() = Phone(null, true) {
 @Preview(widthDp = 384, heightDp = 774, locale = "ru")
 @Composable
 fun ReportsLight() = Phone(Page.REPORTS, false) {
-    Reports(it, day) { _, _, _, _ -> }
+    Reports(it, day) { }
 }
 
 @Preview(widthDp = 384, heightDp = 774, locale = "en")
@@ -125,7 +126,7 @@ fun SettingsDark() = Phone(Page.SETTINGS, true) {
 @Preview(widthDp = 360, heightDp = 740, locale = "ru")
 @Composable
 fun BudgetsLight() = Phone(Page.SETTINGS, false) {
-    Budgets(it, day, { _, _ -> }, {}, {})
+    Budgets(it, day, { _, _, _ -> }, {}, {})
 }
 
 @Preview(widthDp = 360, heightDp = 740, locale = "ru")

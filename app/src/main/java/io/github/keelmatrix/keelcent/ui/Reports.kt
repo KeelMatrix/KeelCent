@@ -67,7 +67,7 @@ private data class Share(
 fun Reports(
     profile: Profile,
     today: LocalDate,
-    onDrill: (month: YearMonth, kind: Kind, category: Category?, memberId: String?) -> Unit
+    onDrill: (HistoryFilter) -> Unit
 ) {
     val latest = YearMonth.from(today)
     val periods = remember(profile.entries, latest) {
@@ -76,9 +76,11 @@ fun Reports(
     }
     var month by rememberSaveable(profile.id, latest) { mutableStateOf(latest) }
     var byMember by rememberSaveable { mutableStateOf(false) }
-    var focus by rememberSaveable(profile.id, month, byMember) { mutableStateOf<String?>(null) }
-    val current = remember(profile, month) { profile.monthSummary(month) }
-    val previous = remember(profile, month) { profile.monthSummary(month.minusMonths(1)) }
+    var unit by rememberSaveable(profile.id, profile.unit) { mutableStateOf(profile.unit) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var focus by rememberSaveable(profile.id, month, byMember, unit) { mutableStateOf<String?>(null) }
+    val current = remember(profile, month, unit) { profile.monthSummary(month, unit) }
+    val previous = remember(profile, month, unit) { profile.monthSummary(month.minusMonths(1), unit) }
     val shares = remember(current, previous, byMember, profile.members) {
         val groups = if (byMember) {
             profile.members.map {
@@ -97,7 +99,7 @@ fun Reports(
         NumberFormat.getPercentInstance(locale).apply { maximumFractionDigits = 1 }
     }
     fun drill(share: Share?) {
-        onDrill(month, Kind.EXPENSE, share?.category, share?.member?.id)
+        onDrill(HistoryFilter(month, Kind.EXPENSE, share?.category, share?.member?.id, unit = unit))
     }
 
     Column(
@@ -105,27 +107,47 @@ fun Reports(
             .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp)
     ) {
         ReportHeader(month, periods) { month = it }
-        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.fx_chart_currency), Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = { picking = true }) {
+                Text(unit.name)
+                Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(18.dp))
+            }
+        }
+        if (picking) CurrencySheet(unit, { picking = false }) {
+            unit = it
+            picking = false
+        }
         BreakdownSwitch(byMember) { byMember = it }
+        MissingConversions(current.missingExpenses, unit) {
+            onDrill(HistoryFilter(month, Kind.EXPENSE, missingIn = unit))
+        }
         if (shares.isEmpty()) {
             Text(
-                stringResource(R.string.report_empty),
+                stringResource(if (current.missingExpenses > 0) R.string.fx_no_priced else R.string.report_empty),
                 Modifier.fillMaxWidth().padding(vertical = 40.dp),
                 textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
             Spacer(Modifier.height(18.dp))
             SpendingRing(
-                shares, current.spent, profile.unit, selected,
+                shares, current.spent, unit, current.missingExpenses > 0, selected,
                 onFocus = { focus = if (it == selected) null else it.key },
                 onOpen = { drill(selected) }
             )
-            ChangeCaption(selected?.spent ?: current.spent, selected?.previous ?: previous.spent, percent)
+            if (current.missingExpenses == 0 && previous.missingExpenses == 0) {
+                ChangeCaption(selected?.spent ?: current.spent, selected?.previous ?: previous.spent, percent)
+            } else {
+                Text(stringResource(R.string.fx_no_comparison), Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Surface(shape = RoundedCornerShape(20.dp)) {
                 Column {
                     shares.forEach { share ->
                         ShareRow(
-                            share, share == selected, money(share.spent, profile.unit),
+                            share, share == selected, money(share.spent, unit),
                             percent.ratio(share.spent, current.spent)
                         ) { drill(share) }
                     }
@@ -144,13 +166,56 @@ fun Reports(
                 monthName(summary.month), Modifier.padding(top = 16.dp, bottom = 4.dp),
                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            ComparisonBar(Kind.INCOME, summary.income, peak, profile.unit) {
-                onDrill(summary.month, Kind.INCOME, null, null)
+            for (kind in listOf(Kind.INCOME, Kind.EXPENSE)) {
+                val income = kind == Kind.INCOME
+                val missing = if (income) summary.missingIncome else summary.missingExpenses
+                ComparisonBar(kind, if (income) summary.income else summary.spent, peak, unit) {
+                    onDrill(HistoryFilter(summary.month, kind, unit = unit))
+                }
+                MissingConversions(missing, unit) {
+                    onDrill(HistoryFilter(summary.month, kind, missingIn = unit))
+                }
             }
-            ComparisonBar(Kind.EXPENSE, summary.spent, peak, profile.unit) {
-                onDrill(summary.month, Kind.EXPENSE, null, null)
+            OriginalAmounts(summary, unit, onDrill)
+        }
+    }
+}
+
+@Composable
+private fun OriginalAmounts(summary: MonthSummary, unit: MoneyUnit, onDrill: (HistoryFilter) -> Unit) {
+    val units = (summary.incomeByUnit.keys + summary.spendingByUnit.keys).sortedBy { it.name }
+    if (units.none { it != unit }) return
+    Surface(shape = RoundedCornerShape(16.dp), modifier = Modifier.padding(top = 10.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(stringResource(R.string.fx_originals), style = MaterialTheme.typography.labelLarge)
+            for (currency in units) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (kind in listOf(Kind.INCOME, Kind.EXPENSE)) {
+                        val values = if (kind == Kind.INCOME) summary.incomeByUnit else summary.spendingByUnit
+                        val amount = values[currency]
+                        Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = amount != null) {
+                            onDrill(HistoryFilter(summary.month, kind, originalUnit = currency))
+                        }.padding(vertical = 5.dp)) {
+                            Text(kind.label(), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Fitted(if (amount == null) "—" else money(amount, currency),
+                                MaterialTheme.typography.titleSmall.copy(color = kind.color()))
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+internal fun MissingConversions(count: Int, unit: MoneyUnit, modifier: Modifier = Modifier, open: () -> Unit) {
+    if (count == 0) return
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = open),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.fx_missing_amounts, unit.name, count), Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        DrillArrow()
     }
 }
 
@@ -219,7 +284,7 @@ private fun BreakdownSwitch(byMember: Boolean, onChange: (Boolean) -> Unit) {
 
 @Composable
 private fun SpendingRing(
-    shares: List<Share>, total: Long, unit: MoneyUnit, selected: Share?,
+    shares: List<Share>, total: Long, unit: MoneyUnit, partial: Boolean, selected: Share?,
     onFocus: (Share) -> Unit, onOpen: () -> Unit
 ) {
     val sweeps = shares.map { (360.0 * it.spent / total).toFloat() }
@@ -277,7 +342,7 @@ private fun SpendingRing(
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
             ) {
                 Text(
-                    selected?.label() ?: stringResource(R.string.report_spending),
+                    selected?.label() ?: stringResource(if (partial) R.string.fx_known_spend else R.string.report_spending),
                     style = MaterialTheme.typography.labelMedium, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -32,9 +32,9 @@ class LedgerStore(private val db: KeelDatabase) : LedgerRepository {
         dao.insertActor(ActorRow(identityId = id))
     }
 
-    override suspend fun create(name: String, unit: MoneyUnit, account: String, opening: Long): String =
+    override suspend fun create(name: String, unit: MoneyUnit, account: String, opening: Long, accountUnit: MoneyUnit): String =
         db.withTransaction {
-            val profile = Finance.create(name, unit, account, opening)
+            val profile = Finance.create(name, unit, account, opening, accountUnit)
             require(dao.profiles().none { it.name.equals(profile.name.en, true) })
             Writer(dao, actor()).persist(null, profile)
             profile.id
@@ -53,11 +53,28 @@ class LedgerStore(private val db: KeelDatabase) : LedgerRepository {
     }
 }
 
-private suspend fun LedgerDao.read(row: ProfileRow) = Snapshot(
+// Target ISO code, scale, exact minor amount and optional decimal rate. The three separators
+// cannot appear in a validated field. Keep conversion data atomic with its original entry.
+private fun Entry.encodeQuotes(): String = quotes.entries.sortedBy { it.key.name }.joinToString(";") { (u, q) ->
+    "${u.name}:${u.scale}:${q.amount}:${q.rate.orEmpty()}"
+}
+
+private fun EntryRow.decodeQuotes(): Map<MoneyUnit, Quote> = buildMap {
+    if (quotes.isEmpty()) return@buildMap
+    for (record in quotes.split(';')) {
+        val fields = record.split(':')
+        require(fields.size == 4)
+        val unit = MoneyUnit.valueOf(fields[0], fields[1].toInt())
+        require(unit !in this)
+        put(unit, Quote(fields[2].toLong(), fields[3].ifEmpty { null }))
+    }
+}
+
+internal suspend fun LedgerDao.read(row: ProfileRow) = Snapshot(
     row, accounts(row.id), members(row.id), categories(row.id), entries(row.id), budgets(row.id), favorites(row.id)
 )
 
-private class Snapshot(
+internal class Snapshot(
     val row: ProfileRow, val accounts: List<AccountRow>, val members: List<MemberRow>,
     val categories: List<CategoryRow>, val entries: List<EntryRow>, val budgets: List<BudgetRow>,
     val favorites: List<FavoriteRow>
@@ -68,28 +85,30 @@ private class Snapshot(
                 Symbol.valueOf(c.icon), Symbol.valueOf(c.tint), c.parentId, c.archivedAt != null)
         }
         fun entry(e: EntryRow): Entry {
-            check(e.currency == row.currency)
             return Entry(e.id, Kind.valueOf(e.kind), e.amount,
                 e.categoryId?.let(groups::getValue) ?: Category.TRANSFER,
                 e.accountId, e.toAccountId, e.payerId, LocalDate.ofEpochDay(e.localDay),
-                LocalName(e.note), LocalTime.ofNanoOfDay(e.nanoOfDay), e.zone, e.audit.revision)
+                LocalName(e.note), LocalTime.ofNanoOfDay(e.nanoOfDay), e.zone, e.audit.revision,
+                MoneyUnit.valueOf(e.currency, e.scale), e.decodeQuotes())
         }
         val (active, deleted) = entries.partition { it.audit.deletedAt == null }
         return Finance.validate(Profile(
-            row.id, LocalName(row.name), MoneyUnit.valueOf(row.currency),
+            row.id, LocalName(row.name), MoneyUnit.valueOf(row.currency, row.scale),
             accounts.map {
-                check(it.currency == row.currency)
-                Account(it.id, LocalName(it.name), it.opening, it.archivedAt != null)
+                Account(it.id, LocalName(it.name), it.opening, it.archivedAt != null,
+                    MoneyUnit.valueOf(it.currency, it.scale))
             },
             members.map { Member(it.id, LocalName(it.name, it.nameRu), it.archivedAt != null, it.identityId == row.ownerId) },
             budgets.filter { it.audit.deletedAt == null }.associate {
-                check(it.currency == row.currency)
                 groups.getValue(it.categoryId) to it.amount
             },
             active.map(::entry), groups.values.toList(),
             favorites.filter { it.audit.deletedAt == null }.map { groups.getValue(it.categoryId) },
             deleted.sortedByDescending { it.audit.deletedAt }.map(::entry),
-            row.audit.revision, row.audit.deletedAt != null
+            row.audit.revision, row.audit.deletedAt != null,
+            budgets.filter { it.audit.deletedAt == null }.associate {
+                groups.getValue(it.categoryId) to MoneyUnit.valueOf(it.currency, it.scale)
+            }
         ))
     }
 }
@@ -114,13 +133,12 @@ private class Writer(private val dao: LedgerDao, private val actor: String) {
 
     suspend fun persist(previous: Snapshot?, p: Profile) {
         val owner = previous?.row?.ownerId ?: actor
-        val currency = p.unit.name
-        dao.putProfile(ProfileRow(p.id, p.name.en, currency, owner, audit(previous?.row?.audit, p.deleted)))
+        dao.putProfile(ProfileRow(p.id, p.name.en, p.unit.name, owner, audit(previous?.row?.audit, p.deleted), p.unit.scale))
         val accounts = previous?.accounts.orEmpty().associateBy { it.id }
         for (a in p.accounts) {
             val old = accounts[a.id]
             save(old, old?.audit, dao::putAccount) {
-                AccountRow(a.id, p.id, a.name.en, a.opening, currency, stamp(a.archived, old?.archivedAt), it)
+                AccountRow(a.id, p.id, a.name.en, a.opening, a.unit.name, stamp(a.archived, old?.archivedAt), it, a.unit.scale)
             }
         }
         val members = previous?.members.orEmpty().associateBy { it.id }
@@ -145,9 +163,10 @@ private class Writer(private val dao: LedgerDao, private val actor: String) {
                 val old = entries[e.id]
                 if (old?.audit?.revision == e.revision) continue
                 check((old?.audit?.revision ?: 0L) + 1 == e.revision)
-                dao.putEntry(EntryRow(e.id, p.id, e.kind.name, e.amount, currency,
+                dao.putEntry(EntryRow(e.id, p.id, e.kind.name, e.amount, e.unit.name,
                     e.category.id.takeUnless { e.kind == Kind.TRANSFER }, e.accountId, e.toAccountId, e.memberId,
-                    e.date.toEpochDay(), e.time.toNanoOfDay(), e.zone, e.note.en, audit(old?.audit, deleted)))
+                    e.date.toEpochDay(), e.time.toNanoOfDay(), e.zone, e.note.en, audit(old?.audit, deleted),
+                    e.unit.scale, e.encodeQuotes()))
             }
         }
         val budgets = previous?.budgets.orEmpty().associateBy { it.categoryId }
@@ -158,7 +177,9 @@ private class Writer(private val dao: LedgerDao, private val actor: String) {
             val limit = p.budgets[c]
             if (limit != null || budget != null && budget.audit.deletedAt == null) {
                 save(budget, budget?.audit, dao::putBudget, limit == null) {
-                    BudgetRow(budget?.id ?: newId(), p.id, c.id, limit ?: requireNotNull(budget).amount, currency, it)
+                    if (limit == null) requireNotNull(budget).copy(audit = it)
+                    else BudgetRow(budget?.id ?: newId(), p.id, c.id, limit, p.budgetUnit(c).name,
+                        it, p.budgetUnit(c).scale)
                 }
             }
             val star = favorites[c.id]

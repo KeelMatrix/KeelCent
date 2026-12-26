@@ -119,8 +119,8 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
         done()
     }
 
-    fun create(name: String, unit: MoneyUnit, account: String, opening: Long) = write {
-        val id = repository.create(name, unit, account, opening)
+    fun create(name: String, unit: MoneyUnit, account: String, opening: Long, accountUnit: MoneyUnit) = write {
+        val id = repository.create(name, unit, account, opening, accountUnit)
         select(id)
         snapshots.filterNotNull().first { result -> result.getOrThrow().any { it.id == id } }
     }
@@ -130,13 +130,13 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun rename(name: String) = change(Change.Rename(name))
     fun currency(unit: MoneyUnit) = change(Change.Currency(unit))
-    fun account(id: String?, name: String, opening: Long) = change(Change.Wallet(id, name, opening))
+    fun account(id: String?, name: String, opening: Long, unit: MoneyUnit) = change(Change.Wallet(id, name, opening, unit))
     fun archiveAccount(id: String, archived: Boolean) = change(Change.ArchiveWallet(id, archived))
     fun member(id: String?, name: String) = change(Change.Payer(id, name))
     fun archiveMember(id: String, archived: Boolean) = change(Change.ArchivePayer(id, archived))
     fun category(category: Category) = change(Change.Group(category))
     fun favorite(category: Category) = change(Change.Favorite(category))
-    fun setBudget(category: Category, amount: Long) = change(Change.Budget(category, amount))
+    fun setBudget(category: Category, amount: Long, unit: MoneyUnit) = change(Change.Budget(category, amount, unit))
     fun save(entry: Entry, done: () -> Unit) = change(Change.Save(entry), done = done)
     fun trash(entry: Entry, deleted: Boolean) = change(Change.Trash(entry, deleted))
 }

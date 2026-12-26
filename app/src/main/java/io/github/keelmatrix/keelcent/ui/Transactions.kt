@@ -37,7 +37,7 @@ internal fun Category.transactionLabel(profile: Profile): String =
     if (parentId == null) label() else profile.root(this).label() + " › " + label()
 
 @Composable
-private fun Entry.value(unit: MoneyUnit) =
+private fun Entry.value() =
     when (kind) {
         Kind.EXPENSE -> "−"
         Kind.INCOME -> "+"
@@ -45,7 +45,9 @@ private fun Entry.value(unit: MoneyUnit) =
     } + money(amount, unit)
 
 @Composable
-fun TransactionRow(profile: Profile, entry: Entry, onClick: () -> Unit) {
+fun TransactionRow(
+    profile: Profile, entry: Entry, reportUnit: MoneyUnit? = null, onClick: () -> Unit
+) {
     val note = entry.note.localized()
     val category = entry.category.label()
     val payer = profile.members.first { it.id == entry.memberId }.name.localized()
@@ -66,10 +68,36 @@ fun TransactionRow(profile: Profile, entry: Entry, onClick: () -> Unit) {
                 fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(6.dp))
-        val value = entry.value(profile.unit)
-        Fitted(value, MaterialTheme.typography.labelLarge.copy(
-            fontSize = 15.sp, textAlign = TextAlign.End, color = entry.kind.color()
-        ), Modifier.widthIn(max = if (value.length > 16) 175.dp else if (value.length > 12) 148.dp else 110.dp), min = 10)
+        val value = entry.value()
+        val target = reportUnit ?: profile.unit
+        val accountUnit = profile.accounts.first { it.id == entry.accountId }.unit
+        val destination = entry.toAccountId?.let { id -> profile.accounts.first { it.id == id }.unit }
+        val units = buildSet {
+            if (destination == null) add(target)
+            add(accountUnit)
+            destination?.let { add(it) }
+            if (entry.kind == Kind.EXPENSE) add(profile.budgetUnit(entry.category))
+            remove(entry.unit)
+        }
+        Column(Modifier.widthIn(max = if (units.isNotEmpty() || value.length > 16) 164.dp
+            else if (value.length > 12) 148.dp else 110.dp), horizontalAlignment = Alignment.End) {
+            Fitted(value, MaterialTheme.typography.labelLarge.copy(
+                fontSize = 15.sp, textAlign = TextAlign.End, color = entry.kind.color()
+            ), min = 10)
+            for (unit in units) {
+                val amount = entry.amountIn(unit)
+                val label = when {
+                    amount == null -> stringResource(R.string.fx_pending_unit, unit.name)
+                    unit == destination -> "→ " + money(amount, unit)
+                    destination != null && unit == accountUnit -> "← " + money(amount, unit)
+                    else -> money(amount, unit)
+                }
+                Fitted(label, MaterialTheme.typography.bodySmall.copy(
+                    textAlign = TextAlign.End, color = if (amount == null) MaterialTheme.colorScheme.secondary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                ), min = 10)
+            }
+        }
     }
 }
 
@@ -88,7 +116,7 @@ fun EntryDetails(
         AlertDialog(onDismissRequest = { confirming = false },
             title = { Text(stringResource(R.string.tx_confirm_delete)) },
             text = { Text(stringResource(R.string.tx_confirm_delete_body,
-                entry.value(profile.unit), displayDate(entry.date))) },
+                entry.value(), displayDate(entry.date))) },
             confirmButton = {
                 TextButton(onClick = { confirming = false; onDelete() }) {
                     Text(stringResource(R.string.tx_delete), color = MaterialTheme.colorScheme.error)
@@ -106,7 +134,7 @@ fun EntryDetails(
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(entry.kind.label(), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Fitted(entry.value(profile.unit), MaterialTheme.typography.headlineMedium.copy(color = entry.kind.color()))
+                    Fitted(entry.value(), MaterialTheme.typography.headlineMedium.copy(color = entry.kind.color()))
                 }
                 IconButton(onClick = close) { Icon(Icons.Rounded.Close, stringResource(R.string.close)) }
             }
@@ -121,10 +149,7 @@ fun EntryDetails(
                 Kind.TRANSFER -> R.string.add_member
             }
             Detail(member, profile.members.first { it.id == entry.memberId }.name.localized())
-            Detail(R.string.account, profile.accounts.first { it.id == entry.accountId }.name.localized())
-            entry.toAccountId?.let { id ->
-                Detail(R.string.destination, profile.accounts.first { it.id == id }.name.localized())
-            }
+            ConversionDetails(profile, entry)
             val note = entry.note.localized()
             if (note.isNotBlank()) Detail(R.string.note, note)
             Spacer(Modifier.height(16.dp))
@@ -160,13 +185,10 @@ fun Trash(profile: Profile, onRestore: (Entry) -> Unit, onBack: () -> Unit) {
                     Text(entry.category.transactionLabel(profile), fontWeight = FontWeight.SemiBold)
                     Detail(R.string.date, displayDate(entry.date))
                     Detail(R.string.tx_time, entry.time.format(DateTimeFormatter.ofPattern("HH:mm", appLocale())))
-                    Detail(R.string.account, profile.accounts.first { it.id == entry.accountId }.name.localized())
-                    entry.toAccountId?.let { id ->
-                        Detail(R.string.destination, profile.accounts.first { it.id == id }.name.localized())
-                    }
+                    ConversionDetails(profile, entry)
                     Detail(R.string.add_member, profile.members.first { it.id == entry.memberId }.name.localized())
                     if (entry.note.en.isNotBlank()) Detail(R.string.note, entry.note.localized())
-                    Text(entry.value(profile.unit), style = MaterialTheme.typography.titleLarge, color = entry.kind.color())
+                    Text(entry.value(), style = MaterialTheme.typography.titleLarge, color = entry.kind.color())
                 }
             },
             confirmButton = {
@@ -199,6 +221,40 @@ fun Trash(profile: Profile, onRestore: (Entry) -> Unit, onBack: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun ConversionDetails(profile: Profile, entry: Entry) {
+    for (id in listOfNotNull(entry.accountId, entry.toAccountId)) {
+        val account = profile.accounts.first { it.id == id }
+        val role = when {
+            id == entry.toAccountId -> R.string.add_to
+            entry.kind == Kind.TRANSFER -> R.string.add_from
+            else -> R.string.account
+        }
+        Detail(role, account.name.localized() + " · " + account.unit.name)
+    }
+    val conversions = entry.targets(profile)
+    if (conversions.isEmpty()) return
+    HorizontalDivider(Modifier.padding(vertical = 6.dp))
+    Detail(R.string.fx_original, entry.unit.name)
+    for ((unit, roles) in conversions) {
+        val quote = entry.quotes[unit]
+        val description = roles.map { stringResource(it) }.joinToString(" · ")
+        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium)
+            Text(if (quote == null) stringResource(R.string.fx_pending_unit, unit.name)
+                else money(quote.amount, unit), fontWeight = FontWeight.SemiBold,
+                color = if (quote == null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface)
+            if (quote?.rate != null) {
+                val rate = if (appLocale().language == "ru") quote.rate.replace('.', ',') else quote.rate
+                Text("1 ${entry.unit.name} = $rate ${unit.name}", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    HorizontalDivider(Modifier.padding(vertical = 6.dp))
 }
 
 @Composable

@@ -20,10 +20,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
-import java.util.Currency
 
 @Composable
-fun Onboarding(model: KeelViewModel) {
+fun Onboarding(model: KeelViewModel, content: @Composable () -> Unit = {}) {
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 520.dp).fillMaxWidth()
@@ -44,6 +43,7 @@ fun Onboarding(model: KeelViewModel) {
             ManagementHint(stringResource(R.string.mg_first_subtitle), Modifier.padding(top = 6.dp, bottom = 18.dp))
             ProfileForm(model) {}
             DeletedProfiles(model)
+            content()
         }
     }
     panel?.let { current ->
@@ -60,22 +60,31 @@ internal fun ProfileForm(model: KeelViewModel, created: () -> Unit) {
     var customAccount by rememberSaveable { mutableStateOf<String?>(null) }
     val wallet = customAccount ?: stringResource(R.string.mg_wallet)
     var raw by rememberSaveable { mutableStateOf("") }
-    val opening = if (raw.isBlank()) 0L else unit.parse(raw, signed = true)
+    var customUnit by rememberSaveable { mutableStateOf<MoneyUnit?>(null) }
+    val accountUnit = customUnit ?: unit
+    val opening = if (raw.isBlank()) 0L else accountUnit.parse(raw, signed = true)
     val duplicate = model.profiles.any { it.name.matchesInput(name) }
     val focus = LocalFocusManager.current
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ManagementName(name, R.string.mg_profile_name, duplicate, R.string.mg_profile_placeholder) { name = it }
-        CurrencyPicker(R.string.mg_profile_currency, unit) { unit = it }
+        CurrencyPicker(R.string.mg_profile_currency, unit) {
+            if (raw.isNotBlank()) customUnit = accountUnit
+            unit = it
+        }
         ManagementHint(stringResource(R.string.mg_currency_info))
         ManagementSection(R.string.mg_first_account)
         ManagementName(wallet, R.string.mg_account_name) { customAccount = it }
-        OpeningField(unit, raw, opening == null) { raw = it }
+        CurrencyPicker(R.string.fx_account_unit, accountUnit) {
+            if (accountUnit != it) raw = ""
+            customUnit = it
+        }
+        OpeningField(accountUnit, raw, opening == null) { raw = it }
         Button(
             enabled = !model.busy && !duplicate && name.isNotBlank() && wallet.isNotBlank() && opening != null,
             onClick = {
                 focus.clearFocus()
-                model.create(name.trim(), unit, wallet.trim(), requireNotNull(opening))
+                model.create(name.trim(), unit, wallet.trim(), requireNotNull(opening), accountUnit)
                 created()
             },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 52.dp),
@@ -138,31 +147,17 @@ internal fun ManageCurrency(model: KeelViewModel) {
     val profile = model.active
     val prefs = model.preferences
     Spacer(Modifier.height(8.dp))
-    CurrencyPicker(R.string.mg_profile_currency, profile.unit, !profile.currencyLocked && !model.busy) {
+    CurrencyPicker(R.string.mg_profile_currency, profile.unit, !model.busy) {
         if (profile.unit != it) model.currency(it)
     }
     ManagementHint(
-        stringResource(if (profile.currencyLocked) R.string.mg_currency_lock else R.string.mg_currency_info),
+        stringResource(R.string.mg_currency_info),
         Modifier.padding(top = 6.dp, bottom = 20.dp)
     )
     CurrencyPicker(R.string.mg_default_currency, prefs.defaultUnit) {
         model.prefer(prefs.copy(defaultUnit = it))
     }
     ManagementHint(stringResource(R.string.mg_default_info), Modifier.padding(top = 6.dp))
-}
-
-@Composable
-private fun CurrencyPicker(label: Int, current: MoneyUnit, enabled: Boolean = true, select: (MoneyUnit) -> Unit) {
-    val locale = appLocale()
-    val labels = MoneyUnit.entries.associateWith { unit ->
-        val title = when (unit) {
-            MoneyUnit.USD -> stringResource(R.string.currency_usd)
-            MoneyUnit.KZT -> stringResource(R.string.currency_kzt)
-            else -> Currency.getInstance(unit.name).getDisplayName(locale)
-        }
-        unit.name + " · " + title
-    }
-    ManagementPicker(label, labels, current, enabled, select)
 }
 
 @Composable

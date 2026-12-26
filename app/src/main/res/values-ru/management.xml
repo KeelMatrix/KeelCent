@@ -9,10 +9,9 @@
     <string name="mg_sign">Изменить знак суммы</string>
     <string name="mg_bad_amount">Введите корректную сумму в %1$s.</string>
     <string name="mg_offline">Данные на этом устройстве</string>
-    <string name="mg_offline_hint">Данные хранятся на устройстве. При удалении приложения или очистке его данных все записи будут потеряны.</string>
-    <string name="mg_profile_currency">Валюта профиля</string>
-    <string name="mg_currency_lock">Валюту нельзя изменить, чтобы сохранить суммы без пересчёта.</string>
-    <string name="mg_currency_info">У всех счетов в профиле одна валюта. После ввода сумм изменить её нельзя.</string>
+    <string name="mg_offline_hint">Храните отдельную копию локальных записей. При удалении приложения или очистке данных копия на устройстве будет потеряна.</string>
+    <string name="mg_profile_currency">Валюта по умолчанию и для отчётов</string>
+    <string name="mg_currency_info">Для каждой операции можно выбрать любую валюту. Смена валюты по умолчанию не меняет исходные суммы.</string>
     <string name="mg_default_currency">Для новых профилей</string>
     <string name="mg_default_info">Балансы и операции в созданных профилях останутся в исходной валюте.</string>
     <string name="mg_edit_account">Изменить счёт</string>
@@ -31,7 +30,7 @@
     <string name="mg_archive_account">Счёт станет недоступен для новых операций. Его баланс и история по-прежнему будут учитываться в итогах профиля.</string>
     <string name="mg_last_account">Оставьте хотя бы один активный счёт.</string>
     <string name="mg_local_people">Плательщики</string>
-    <string name="mg_people_hint">Указывайте, кто платил или получал деньги. Эти имена сохраняются на устройстве и не дают доступа к профилю.</string>
+    <string name="mg_people_hint">Укажите, кто платил или получал деньги. Имя плательщика не даёт доступа к профилю.</string>
     <string name="mg_add_payer">Добавить плательщика</string>
     <string name="mg_edit_payer">Изменить плательщика</string>
     <string name="mg_payer_name">Имя</string>

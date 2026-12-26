@@ -42,21 +42,45 @@ import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.abs
 
+/** A category contributes to exactly one budget currency, even when several quotes exist. */
+internal data class BudgetSection(
+    val unit: MoneyUnit,
+    val categories: List<Category>,
+    val spent: Map<Category, Long>,
+    val missing: Map<Category, Int>,
+    val limit: Long,
+    val withoutLimit: Long
+) {
+    val total = spent.values.checkedSum()
+    val pending = missing.values.sum()
+}
+
+internal fun Profile.budgetSections(month: YearMonth): List<BudgetSection> {
+    val parents = categories.filter { it.kind == Kind.EXPENSE && it.parentId == null }
+    return parents.groupBy { budgetUnit(it) }.mapNotNull { (currency, group) ->
+        val summary = monthSummary(month, currency)
+        val rows = group.filter { !it.archived || it in summary.categories || it in summary.missingCategories }
+        if (rows.isEmpty()) return@mapNotNull null
+        val spent = rows.associateWith { summary.categories[it] ?: 0L }
+        BudgetSection(
+            currency, rows, spent, rows.associateWith { summary.missingCategories[it] ?: 0 },
+            rows.mapNotNull { budgets[it] }.checkedSum(),
+            spent.filterKeys { it !in budgets }.values.checkedSum()
+        )
+    }.sortedWith(compareByDescending<BudgetSection> { it.unit == unit }.thenBy { it.unit.name })
+}
+
 @Composable
 fun Budgets(
     profile: Profile,
     today: LocalDate,
-    onEdit: (Category, Long) -> Unit,
-    onDrill: (Category) -> Unit,
+    onEdit: (Category, Long, MoneyUnit) -> Unit,
+    onDrill: (HistoryFilter) -> Unit,
     onBack: () -> Unit
 ) {
     val month = YearMonth.from(today)
-    val summary = remember(profile, month) { profile.monthSummary(month) }
-    val spending = summary.categories
-    val withoutLimit = spending.filterKeys { (profile.budgets[it] ?: 0L) == 0L }.values.checkedSum()
-    val categories = profile.categories.filter {
-        it.parentId == null && it.kind == Kind.EXPENSE && (!it.archived || it in spending)
-    }
+    val sections = remember(profile, month) { profile.budgetSections(month) }
+    val categories = sections.flatMap { it.categories }
     var editing by rememberSaveable(profile.id, profile.unit) { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize()) {
@@ -82,7 +106,10 @@ fun Budgets(
             Modifier.verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp)
         ) {
-            BudgetOverview(summary.spent, profile.budgets.values.checkedSum(), withoutLimit, profile.unit)
+            sections.forEach { section ->
+                BudgetOverview(section)
+                Spacer(Modifier.height(10.dp))
+            }
             Text(
                 stringResource(R.string.budget_categories),
                 Modifier.padding(top = 20.dp, bottom = 10.dp),
@@ -95,11 +122,23 @@ fun Budgets(
             )
             Surface(shape = RoundedCornerShape(20.dp)) {
                 Column {
-                    for (category in categories) {
-                        BudgetRow(
-                            category, spending[category] ?: 0L, profile.budgets[category] ?: 0L, profile.unit,
-                            onOpen = { onDrill(category) }, onEdit = { editing = category.id }
-                        )
+                    for (section in sections) {
+                        if (sections.size > 1) Text(section.unit.name,
+                            Modifier.padding(start = 14.dp, top = 12.dp), style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary)
+                        for (category in section.categories) {
+                            val missing = section.missing.getValue(category)
+                            BudgetRow(
+                                category, section.spent.getValue(category), profile.budgets[category] ?: 0L, section.unit,
+                                onOpen = { onDrill(HistoryFilter(month, Kind.EXPENSE, category, unit = section.unit)) },
+                                onEdit = { editing = category.id }
+                            )
+                            if (missing > 0) {
+                                MissingConversions(missing, section.unit, Modifier.padding(horizontal = 14.dp)) {
+                                    onDrill(HistoryFilter(month, Kind.EXPENSE, category, missingIn = section.unit))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -107,15 +146,19 @@ fun Budgets(
     }
     categories.firstOrNull { it.id == editing && !it.archived }?.let { category ->
         LimitDialog(
-            category, profile.budgets[category] ?: 0L, profile.unit,
-            onSave = { amount -> editing = null; onEdit(category, amount) },
+            category, profile.budgets[category] ?: 0L, profile.budgetUnit(category),
+            onSave = { amount, unit -> editing = null; onEdit(category, amount, unit) },
             onDismiss = { editing = null }
         )
     }
 }
 
 @Composable
-private fun BudgetOverview(spent: Long, limit: Long, withoutLimit: Long, unit: MoneyUnit) {
+private fun BudgetOverview(section: BudgetSection) {
+    val spent = section.total
+    val limit = section.limit
+    val unit = section.unit
+    val withoutLimit = section.withoutLimit
     Surface(shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(18.dp)) {
             val title = when {
@@ -124,7 +167,7 @@ private fun BudgetOverview(spent: Long, limit: Long, withoutLimit: Long, unit: M
                 else -> R.string.budget_remaining
             }
             Text(
-                stringResource(title), style = MaterialTheme.typography.labelLarge,
+                stringResource(title) + " · " + unit.name, style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             BasicText(
@@ -143,6 +186,11 @@ private fun BudgetOverview(spent: Long, limit: Long, withoutLimit: Long, unit: M
                     BudgetMetric(stringResource(R.string.budget_limit), money(limit, unit), TextAlign.End)
                 }
             }
+            if (section.pending > 0) Text(
+                stringResource(R.string.fx_budget_pending, section.pending),
+                Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
             if (limit == 0L || withoutLimit > 0) {
                 Text(
                     if (limit == 0L) stringResource(R.string.budget_no_limits)
@@ -235,11 +283,13 @@ private fun BudgetProgress(spent: Long, limit: Long, modifier: Modifier) {
 
 @Composable
 private fun LimitDialog(
-    category: Category, limit: Long, unit: MoneyUnit, onSave: (Long) -> Unit, onDismiss: () -> Unit
+    category: Category, limit: Long, initialUnit: MoneyUnit,
+    onSave: (Long, MoneyUnit) -> Unit, onDismiss: () -> Unit
 ) {
+    var unit by rememberSaveable(category.id, initialUnit) { mutableStateOf(initialUnit) }
     val focus = remember { FocusRequester() }
     val locale = appLocale()
-    var field by rememberSaveable(category, stateSaver = TextFieldValue.Saver) {
+    var field by rememberSaveable(category.id, stateSaver = TextFieldValue.Saver) {
         val initial = NumberFormat.getNumberInstance(locale).apply {
             isGroupingUsed = false
             maximumFractionDigits = unit.scale
@@ -251,29 +301,38 @@ private fun LimitDialog(
         onDismissRequest = onDismiss,
         title = { Text(category.label()) },
         text = {
-            OutlinedTextField(
-                value = field, onValueChange = { field = it },
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                label = { Text(stringResource(R.string.budget_limit)) },
-                suffix = { Text(unit.name) },
-                supportingText = {
-                    Text(when {
-                        amount != null -> stringResource(R.string.budget_zero)
-                        unit.scale == 0 -> stringResource(R.string.budget_whole)
-                        else -> stringResource(R.string.budget_format, unit.scale)
-                    })
-                },
-                singleLine = true, isError = amount == null,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = if (unit.scale == 0) KeyboardType.Number else KeyboardType.Decimal,
-                    imeAction = ImeAction.Done
-                ),
-                keyboardActions = KeyboardActions(onDone = { amount?.let(onSave) })
-            )
-            LaunchedEffect(category) { focus.requestFocus() }
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CurrencyPicker(R.string.fx_budget_unit, unit) { next ->
+                    if (next != unit) {
+                        unit = next
+                        // A currency choice must not relabel the old limit as a different amount.
+                        field = TextFieldValue("")
+                    }
+                }
+                OutlinedTextField(
+                    value = field, onValueChange = { field = it },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    label = { Text(stringResource(R.string.budget_limit)) },
+                    suffix = { Text(unit.name) },
+                    supportingText = {
+                        Text(when {
+                            amount != null -> stringResource(R.string.budget_zero)
+                            unit.scale == 0 -> stringResource(R.string.budget_whole)
+                            else -> stringResource(R.string.budget_format, unit.scale)
+                        })
+                    },
+                    singleLine = true, isError = amount == null,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (unit.scale == 0) KeyboardType.Number else KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { amount?.let { onSave(it, unit) } })
+                )
+                LaunchedEffect(category, unit) { focus.requestFocus() }
+            }
         },
         confirmButton = {
-            Button(enabled = amount != null, onClick = { amount?.let(onSave) }) {
+            Button(enabled = amount != null, onClick = { amount?.let { onSave(it, unit) } }) {
                 Text(stringResource(R.string.budget_save))
             }
         },

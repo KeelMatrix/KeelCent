@@ -32,6 +32,9 @@ data class Conflict(val profileId: String, val local: Profile, val remote: Profi
     }
 }
 
+internal fun List<io.github.keelmatrix.keelcent.storage.Checkpoint>.pendingRevisions() =
+    filter { it.revision != it.binding.acknowledged }.associate { it.binding.profileId to it.revision }
+
 data class CloudStatus(
     val email: String? = null, val admin: Boolean = false, val enabled: Boolean = true,
     val syncing: Boolean = false, val paused: Boolean = false, val failed: Boolean = false,

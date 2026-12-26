@@ -233,7 +233,7 @@ class Collaboration(
 
     /** The reverse record is a discovery pointer only. Observe each actual grant, including revocations. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun joined(): Flow<List<Participant>> = self.collection("joined").live().map { snapshot ->
+    fun joined(includeRevoked: Boolean = false): Flow<List<Participant>> = self.collection("joined").live().map { snapshot ->
         snapshot.documents.map { doc ->
             check(doc.text("profile") == doc.id)
             userKey(doc.text("owner")) to profileKey(doc.id)
@@ -243,7 +243,7 @@ class Collaboration(
             participants(owner, profile).document(uid).live().map(::parseParticipant)
         }
         if (grants.isEmpty()) flowOf(emptyList())
-        else combine(grants) { rows -> rows.filterNotNull().filter { it.active } }
+        else combine(grants) { rows -> rows.filterNotNull().filter { includeRevoked || it.active } }
     }.distinctUntilChanged()
 
     private fun Query.live(): Flow<QuerySnapshot> = live<QuerySnapshot> { listener ->

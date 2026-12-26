@@ -152,7 +152,7 @@ class FirestoreRemote(
         checkSession()
         require(uuid.matches(id) && uuid.matches(operation) && base >= 0 && count > 0)
         check(!changes["profiles_$id"].isNullOrEmpty())
-        if (base == 0L) check(changes.values.count { it.isNotEmpty() } == count)
+        if (base == 0L) check(changes.values.count { it.isNotEmpty() } <= count)
         val next = Head(Math.incrementExact(base), operation, count, grant)
         val ledger = ledger(id)
         val rows = changes.map { (key, data) ->

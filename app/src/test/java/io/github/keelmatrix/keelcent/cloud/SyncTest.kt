@@ -1,6 +1,11 @@
 package io.github.keelmatrix.keelcent.cloud
 
+import androidx.room.withTransaction
 import io.github.keelmatrix.keelcent.data.*
+import io.github.keelmatrix.keelcent.portability.RestoreStore
+import io.github.keelmatrix.keelcent.portability.backupFixture
+import io.github.keelmatrix.keelcent.portability.syntheticLedger
+import io.github.keelmatrix.keelcent.storage.Binding
 import io.github.keelmatrix.keelcent.storage.KeelDatabase
 import io.github.keelmatrix.keelcent.storage.LedgerEvent
 import io.github.keelmatrix.keelcent.storage.LedgerStore
@@ -732,6 +737,234 @@ class SyncTest {
     @Test
     fun keepServerConflict() = runBlocking(Dispatchers.IO) { verifyConflict(keepLocal = false) }
 
+    @Test
+    fun serverRevertCannotStrandQueuedRevisionsBelowTheRemoteCounter() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val id = paired()
+        val original = a.profile(id).entries.single()
+        val temporary = a.update(id, Change.Save(original.copy(note = LocalName("Transient"))))
+        a.update(id, Change.Save(temporary.entries.single().copy(note = original.note)))
+        a.sync()
+        for (note in listOf("First", "Second", "Keep")) {
+            val row = b.profile(id).entries.single()
+            b.update(id, Change.Save(row.copy(note = LocalName(note))))
+        }
+        // B's last version is newer than A's, but B's first staged revision is stale.
+        val conflict = b.engine.sync().single()
+        assertEquals(setOf("entries_${original.id}"), conflict.keys)
+        assertEquals(3, b.db.journal().pending(id).size)
+        b.engine.resolve(conflict, keepLocal = true)
+        b.sync()
+        a.sync()
+        val entry = a.profile(id).entries.single()
+        assertEquals("Keep", entry.note.en)
+        assertTrue(entry.revision > conflict.remote.entries.single().revision)
+        assertTrue(b.db.journal().pending(id).isEmpty())
+    }
+
+    @Test
+    fun mismatchedReceiptDoesNotRetirePendingEdit() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val id = paired()
+        val first = a.profile(id).entries.single()
+        a.update(id, Change.Save(first.copy(note = LocalName("Committed once"))))
+        val failed = object : Remote by remote {
+            override suspend fun events(id: String, since: Long, through: Long) =
+                remote.events(id, since, through).map { receipt ->
+                    receipt.copy(afterJson = (receipt.afterJson.fields() + ("amount" to 1L)).json())
+                }
+        }
+        assertTrue(runCatching { SyncEngine(a.db, owner, failed).sync() }.isFailure)
+        assertEquals(1, a.db.journal().pending(id).size)
+        assertEquals(1L, a.db.sync().metadata(id)?.generation)
+        a.restart()
+        a.sync()
+        assertEquals(2, remote.commits.size)
+        assertTrue(a.db.journal().pending(id).isEmpty())
+        b.sync()
+        assertEquals("Committed once", b.profile(id).entries.single().note.en)
+    }
+
+    @Test
+    fun staleGrantCannotCancelOtherRevocationsOrReopenWithOlderVersion() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val first = guest(uploadOrigin())
+        val secondId = a.signedIn.create("Another", MoneyUnit.USD, "Cash", 0)
+        val second = guest(a.profile(secondId))
+        a.engine.link(a.profile(secondId))
+        a.sync()
+        b.sharedSync(first)
+        b.sharedSync(second)
+        val stamps = b.db.sync().binding(first.profile)?.stamps
+        b.db.sync().block(first.uid, owner, first.profile)
+        val removed = second.copy(active = false, changed = 2_000)
+        assertTrue(b.db.authorizeMemberships(first.uid, listOf(first, removed)) { true }.isEmpty())
+        b.restart()
+        assertTrue(b.other.profiles.first().isEmpty())
+        val stale = second.copy(changed = 1_500)
+        assertTrue(b.db.authorizeMemberships(first.uid, listOf(first, stale)) { true }.isEmpty())
+        assertTrue(b.other.profiles.first().isEmpty())
+        val renewed = first.copy(changed = 3_000)
+        b.db.authorizeMemberships(first.uid, listOf(renewed, removed)) { true }
+        assertEquals(first.profile, b.other.profiles.first().single().id)
+        assertEquals(stamps, b.db.sync().binding(first.profile)?.stamps)
+    }
+
+    @Test
+    fun interruptedRestoredProfileCannotPostMissingSlotsOnAnotherInstall() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val profile = syntheticLedger(a.db)
+        val backup = backupFixture(a.db, profile)
+        val id = RestoreStore(a.db, owner).restore(backup, "Imported")
+        val imported = a.profile(id)
+        assertTrue(remote.heads().isEmpty())
+        a.engine.link(imported)
+        remote.dropNextAck = true
+        assertTrue(runCatching { a.sync() }.isFailure)
+        // A partial ledger may contain a schedule with some original posting slots still missing.
+        assertEquals(INITIAL_UPLOAD_COUNT, remote.heads().getValue(id).count)
+        assertTrue(runCatching { b.sync() }.isFailure)
+        assertTrue(remote.pulls.isEmpty())
+        assertTrue(b.signedIn.profiles.first().isEmpty())
+        assertEquals(0, b.signedIn.postDue(java.time.Instant.parse("2024-05-01T00:00:00Z")))
+        a.restart()
+        a.sync()
+        b.sync()
+        b.restart()
+        val downloaded = b.profile(id)
+        assertEquals(imported.balances, downloaded.balances)
+        assertEquals(imported.entries, downloaded.entries)
+        assertEquals(imported.trash, downloaded.trash)
+        assertEquals(imported.skips, downloaded.skips)
+        assertEquals(0, b.signedIn.postDue(java.time.Instant.parse("2024-05-01T00:00:00Z")))
+        assertEquals(backup.events.size, a.db.journal().portableHistory(id).count { it.generation == -1L })
+    }
+
+    @Test
+    fun boundedInitialSyncResumesRepeatedDropsAndThenReadsOnlyDelta() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val original = localExpense()
+        val id = original.id
+        a.db.withTransaction {
+            val template = a.db.ledger().entries(id).single()
+            repeat(599) {
+                a.db.sync().addEntry(template.copy(id = UUID.randomUUID().toString(), note = "Row $it"))
+            }
+        }
+        a.signedIn.claim(original)
+        a.engine.link(a.profile(id))
+        repeat(3) {
+            remote.dropNextAck = true
+            assertTrue(runCatching { a.sync() }.isFailure)
+            a.restart()
+        }
+        a.sync()
+        assertEquals(200, remote.commits.size)
+        b.sync()
+        val received = b.profile(id)
+        assertEquals(600, received.entries.size)
+        assertEquals(10_000L - 600L * 750L, received.balances.getValue(MoneyUnit.USD))
+        assertEquals(600, b.db.journal().portableHistory(id).size)
+        val first = received.entries.first()
+        b.update(id, Change.Save(first.copy(note = LocalName("Only this row"))))
+        b.sync()
+        remote.pulls.clear()
+        val sql = a.db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER reject_reset BEFORE DELETE ON entries BEGIN SELECT RAISE(ABORT, 'reset'); END")
+        sql.execSQL("CREATE TABLE touched(id TEXT)")
+        sql.execSQL("CREATE TRIGGER count_patch AFTER UPDATE ON entries BEGIN INSERT INTO touched VALUES (NEW.id); END")
+        a.sync()
+        sql.query("SELECT id FROM touched").use {
+            assertEquals(1, it.count)
+            assertTrue(it.moveToFirst())
+            assertEquals(first.id, it.getString(0))
+        }
+        assertEquals(setOf("profiles_$id", "entries_${first.id}"), remote.pulls.single().keys)
+        assertEquals(200L, remote.pulls.single().since)
+        assertEquals("Only this row", a.profile(id).entries.single { it.id == first.id }.note.en)
+        a.sync()
+        assertEquals(1, remote.pulls.size)
+    }
+
+    @Test
+    fun sameCountEditsRemainReadableIfMemberIsRevokedMidUpload() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val original = localExpense()
+        val id = original.id
+        a.signedIn.claim(original)
+        repeat(5) { a.update(id, Change.Save(original.entries.single().extra("Old $it", 10L))) }
+        val source = a.profile(id)
+        a.engine.link(source)
+        a.sync()
+        val grant = guest(source).copy(rights = setOf(Right.VIEW, Right.EDIT_OTHERS))
+        b.sharedSync(grant)
+        for (entry in source.entries) {
+            val shown = b.other.profiles.first().single()
+            b.other.change(shown, Change.Save(entry.copy(note = LocalName("Revised"))))
+        }
+        val pending = b.db.sync().observe(grant.uid).first().pendingRevisions()
+        val prior = remote.heads().getValue(id)
+        remote.dropNextAck = true
+        assertTrue(runCatching { b.sharedSync(grant) }.isFailure)
+        assertEquals(prior.count, remote.heads().getValue(id).count)
+        assertEquals(pending, b.db.sync().observe(grant.uid).first().pendingRevisions())
+        val revoked = grant.copy(active = false, changed = 2_000)
+        b.db.authorizeMemberships(grant.uid, listOf(revoked)) { true }
+        b.restart()
+        assertTrue(b.other.profiles.first().isEmpty())
+        assertEquals(6, b.db.journal().pending(id).size)
+        a.sync()
+        val partial = a.profile(id)
+        assertEquals(3, partial.entries.count { it.note.en == "Revised" })
+        assertEquals(source.balances, partial.balances)
+        val renewed = grant.copy(changed = 3_000)
+        b.db.authorizeMemberships(grant.uid, listOf(renewed)) { true }
+        b.sharedSync(renewed)
+        assertTrue(b.db.sync().observe(grant.uid).first().pendingRevisions().isEmpty())
+        a.sync()
+        assertEquals(6, a.profile(id).entries.count { it.note.en == "Revised" })
+        assertEquals(prior.generation + 2, remote.heads().getValue(id).generation)
+    }
+
+    @Test
+    fun fiftyThousandRowPlanAndCheckpointsSurviveDatabaseReopen() = runBlocking(Dispatchers.IO) {
+        val id = a.signedIn.create("Many", MoneyUnit.USD, "Card", 0)
+        val binding = Binding(id, owner, linked = true)
+        val records = linkedMapOf<String, Fields>("profiles_$id" to mapOf("id" to id))
+        repeat(50_000) {
+            val key = UUID.randomUUID().toString()
+            records["entries_$key"] = mapOf("id" to key, "amount" to (it + 1L))
+        }
+        repeat(700) {
+            val key = UUID.randomUUID().toString()
+            records["accounts_$key"] = mapOf("id" to key, "opening" to 0L)
+        }
+        val plan = UploadPlan(binding, records, emptyList(), true, 1L)
+        var seen = 0
+        var batches = 0
+        do {
+            val batch = plan.next()
+            assertEquals(if (batch.attemptedRevision > 0) records.size else INITIAL_UPLOAD_COUNT, batch.count)
+            assertTrue(batch.changes.size <= 68)
+            seen += batch.changes.size - 1
+            batches++
+        } while (batch.attemptedRevision != 1L)
+        assertEquals(16_677, batches)
+        assertEquals(records.size - 1, seen)
+        val baseline = plan.compact()
+        assertTrue(baseline.length > 4 * 1024 * 1024)
+        val prior = binding.copy(stamps = baseline, attemptedStamps = baseline + "suffix")
+        a.db.sync().put(prior)
+        a.restart()
+        assertEquals(prior, a.db.sync().binding(id))
+        assertTrue(a.db.sync().observe(owner).first().single().binding.stamps.isEmpty())
+        val key = records.keys.first { it.startsWith("entries_") }
+        records[key] = records.getValue(key) + ("amount" to 400L)
+        val next = UploadPlan(prior.copy(generation = 1L), records, emptyList(), true, 2L).next()
+        assertEquals(setOf(key, "profiles_$id"), next.changes.keys)
+        assertEquals(2L, next.attemptedRevision)
+    }
+
     private suspend fun verifyConflict(keepLocal: Boolean) {
         val id = paired()
         suspend fun edit(device: Device, note: String, value: Long) {
@@ -836,7 +1069,7 @@ private class RecordingRemote : Remote {
         check(changes["profiles_$id"]?.isNotEmpty() == true)
         val rows = records[id].orEmpty().toMutableMap()
         changes.forEach { (key, data) -> rows[key] = next.generation to data.toMap() }
-        check(count == rows.values.count { it.second.isNotEmpty() })
+        check(count == INITIAL_UPLOAD_COUNT || count == rows.values.count { it.second.isNotEmpty() })
         if (journaled) {
             val entries = changes.filterKeys { it.startsWith("entries_") }
             check(entries.size <= 3)

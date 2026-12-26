@@ -32,14 +32,19 @@ internal data class Merge(val rows: Records, val conflicting: Set<String>, val c
 
 /** A profile is also the change counter. Ignore audit-only changes to it. */
 internal fun mergeRows(
-    local: Records, cloud: Records, baseline: Map<String, String>, queued: Set<String> = emptySet()
+    local: Records, cloud: Records, baseline: Map<String, String>, queued: Map<String, Long> = emptyMap()
 ): Merge {
     val result = cloud.toMutableMap()
     val conflicts = mutableSetOf<String>()
     val converged = mutableSetOf<String>()
     for ((key, localRow) in local) {
         val server = cloud[key]
-        val changed = server?.modifiedSince(baseline[key]) ?: (key in baseline)
+        // Reverting a server edit restores its content fingerprint but still consumes
+        // revisions. The first queued edit, not only the final value, must advance it.
+        val nextRevision = queued[key] ?: if (key.startsWith("schedules_") || key.startsWith("plans_"))
+            localRow["revision"] as Long else null
+        val stale = server != null && nextRevision != null && (server["revision"] as Long) >= nextRevision
+        val changed = stale || (server?.modifiedSince(baseline[key]) ?: (key in baseline))
         val firstMeeting = server != null && key !in baseline
         val generated = key.startsWith("entries_") && localRow["scheduleId"] != null
         val deterministic = generated || key.startsWith("skips_") || key.startsWith("plans_")

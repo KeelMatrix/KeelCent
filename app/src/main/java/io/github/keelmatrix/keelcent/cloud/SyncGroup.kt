@@ -25,19 +25,7 @@ internal class SyncGroup(
     }
 
     private suspend fun reauthorize(list: List<Participant>): Map<String, Participant> {
-        val valid = list.filter { it.active && it.uid == uid && Right.VIEW in it.rights }.associateBy { it.profile }
-        val local = requireNotNull(cache)
-        val rows = local.sync().observe(uid).first()
-        local.withTransaction {
-            check(active())
-            for (state in rows) {
-                val b = local.sync().binding(state.binding.profileId) ?: continue
-                val grant = valid[b.profileId]
-                val next = if (grant == null || grant.owner != b.sharedOwner) b.copy(blocked = true)
-                    else b.withGrant(grant)
-                if (next != b) local.sync().put(next)
-            }
-        }
+        val valid = requireNotNull(cache).authorizeMemberships(uid, list, active)
         grants.value = valid
         return valid
     }
@@ -46,7 +34,7 @@ internal class SyncGroup(
     fun watch(paused: Boolean): Flow<Map<String, Head>> {
         val ownerFlow = if (paused) flowOf(emptyMap()) else remote.watch()
         val backend = service ?: return ownerFlow
-        val joined = backend.sharing.joined().flatMapLatest { participants ->
+        val joined = backend.sharing.joined(includeRevoked = true).flatMapLatest { participants ->
             val valid = reauthorize(participants)
             if (valid.isEmpty() || paused) flowOf(emptyMap())
             else combine(valid.values.map { backend.forMember(it).watch() }) { rows ->
@@ -62,7 +50,7 @@ internal class SyncGroup(
     suspend fun heads(): Map<String, Head> {
         val result = remote.heads().toMutableMap()
         val backend = service ?: return result
-        for ((id, member) in reauthorize(backend.sharing.joined().first())) {
+        for ((id, member) in reauthorize(backend.sharing.joined(includeRevoked = true).first())) {
             require(id !in result)
             result.putAll(backend.forMember(member).heads())
         }
@@ -100,4 +88,35 @@ internal class SyncGroup(
         error?.let { throw PartialSync(conflicts, it) }
         return conflicts
     }
+}
+
+/** Confirm access per profile in a single transaction. An out-of-order grant must not
+ * roll back revocations for unrelated ledgers or reopen a previously blocked cache. */
+internal suspend fun KeelDatabase.authorizeMemberships(
+    uid: String, list: List<Participant>, active: () -> Boolean
+): Map<String, Participant> = withTransaction {
+    check(active())
+    val latest = list.filter { it.uid == uid }.associateBy { it.profile }
+    val allowed = latest.filterValues { it.active && Right.VIEW in it.rights }.toMutableMap()
+    for (old in sync().shared(uid)) {
+        val id = old.profileId
+        val grant = latest[id]
+        val next = when {
+            grant == null || grant.owner != old.sharedOwner -> old.copy(blocked = true)
+            grant.changed < old.grantVersion -> {
+                allowed.remove(id)
+                continue
+            }
+            id !in allowed -> old.copy(blocked = true, grantVersion = grant.changed)
+            old.blocked && grant.changed == old.grantVersion -> old
+            else -> old.withGrant(grant)
+        }
+        if (next.blocked) allowed.remove(id)
+        if (next != old) {
+            val full = checkNotNull(sync().binding(id))
+            sync().put(next.copy(stamps = full.stamps, attemptedStamps = full.attemptedStamps))
+        }
+    }
+    check(active())
+    allowed
 }

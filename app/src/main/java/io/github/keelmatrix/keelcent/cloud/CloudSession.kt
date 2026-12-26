@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.compose.runtime.*
 import androidx.core.content.edit
@@ -21,6 +22,7 @@ import io.github.keelmatrix.keelcent.storage.*
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.*
 
 private val firestore by lazy {
@@ -35,6 +37,27 @@ private fun Context.online(): Boolean {
     val net = getSystemService(ConnectivityManager::class.java)
     return net.getNetworkCapabilities(net.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 }
+
+/** A validated default route is a retry signal, not proof that a cloud request succeeded. */
+private fun Context.connectivity() = callbackFlow<Boolean> {
+    val net = getSystemService(ConnectivityManager::class.java)
+    val listener = object : ConnectivityManager.NetworkCallback() {
+        private var route: Network? = null
+        override fun onAvailable(network: Network) { route = network }
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            if (network == route) trySend(capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+        }
+        override fun onLost(network: Network) {
+            if (network == route) {
+                route = null
+                trySend(false)
+            }
+        }
+    }
+    net.registerDefaultNetworkCallback(listener)
+    trySend(online())
+    awaitClose { net.unregisterNetworkCallback(listener) }
+}.conflate().distinctUntilChanged()
 
 /** The durable work is the Room revision gap. A worker supplies a network-constrained wakeup. */
 class LedgerWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -111,16 +134,20 @@ class CloudSession(
         engine = sync
         changes = scope.launch {
             launch {
+                var scheduled = emptyMap<String, Long>()
                 sync.checkpoints.distinctUntilChanged().collect { states ->
-                    val pending = states.count { it.binding.acknowledged != it.revision }
-                    status = status.copy(linked = states.map { it.binding.profileId }.toSet(), pending = pending,
+                    val pending = states.pendingRevisions()
+                    status = status.copy(linked = states.map { it.binding.profileId }.toSet(), pending = pending.size,
                         conflicts = status.conflicts.filter { c -> states.any { it.binding.profileId == c.profileId } },
                         storedConflicts = states.count { it.binding.conflictAt != null },
                         lastSuccess = states.mapNotNull { it.binding.successAt }.maxOrNull() ?: status.lastSuccess)
-                    if (pending > 0 && !status.paused) {
+                    // Attempts and intermediate acknowledgements change the binding but
+                    // not the local edit. A failed request keeps its exponential backoff.
+                    if (!status.paused && pending.any { (id, revision) -> scheduled[id] != revision }) {
                         scheduleRetry(app, owner)
                         channel.trySend(false)
                     }
+                    scheduled = pending
                 }
             }
             var latest: Map<String, Head>? = null
@@ -135,13 +162,14 @@ class CloudSession(
                 }
             }
             launch {
-                while (isActive) {
-                    val offline = !app.online()
-                    if (offline != status.offline) {
-                        status = status.copy(offline = offline)
-                        if (!offline && !status.paused) channel.trySend(true)
-                    }
-                    delay(4000)
+                app.connectivity().retryWhen { failure, attempt ->
+                    if (failure !is RuntimeException) return@retryWhen false
+                    delay(backoff(attempt))
+                    true
+                }.collect { connected ->
+                    val reconnect = connected && status.offline
+                    status = status.copy(offline = !connected)
+                    if (reconnect && !status.paused) channel.trySend(true)
                 }
             }
             var retry: Job? = null
@@ -155,13 +183,16 @@ class CloudSession(
                 try {
                     if (!adminChecked || manual) {
                         val allowed = remote.admin()
-                        status = status.copy(admin = allowed, canCreate = allowed || remote.canCreate())
+                        val canCreate = allowed || if (remote is FirestoreRemote)
+                            remote.sharing.delegated(checkNotNull(user.email)) else remote.canCreate()
+                        ensureActive()
+                        status = status.copy(admin = allowed, canCreate = canCreate)
                         adminChecked = true
                     }
                     val heads = if (manual || latest == null) sync.heads() else checkNotNull(latest)
                     val conflicts = withContext(Dispatchers.Default) { sync.reconcile(heads) }
                     ensureActive()
-                    status = status.copy(failed = false, syncing = false, offline = false, conflicts = conflicts,
+                    status = status.copy(failed = false, syncing = false, offline = !app.online(), conflicts = conflicts,
                         lastSuccess = if (conflicts.isEmpty()) System.currentTimeMillis() else status.lastSuccess)
                     errors = 0
                 } catch (e: CancellationException) {

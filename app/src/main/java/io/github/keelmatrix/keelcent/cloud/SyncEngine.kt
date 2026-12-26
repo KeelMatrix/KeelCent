@@ -67,12 +67,17 @@ class SyncEngine(
     private suspend fun exchange(id: String, head: Head?): Conflict? {
         val current = db.withTransaction {
             val row = links.profile(id) ?: return@withTransaction null
+            val progress = requireNotNull(links.metadata(id))
+            require(progress.uid == uid && progress.linked && progress.sharedOwner == remote.member?.owner)
+            if (head != null && !progress.blocked && progress.pendingToken == null &&
+                progress.generation == head.generation && progress.acknowledged == row.audit.revision &&
+                progress.withGrant(head.member) == progress) return@withTransaction progress to null
             val binding = requireNotNull(links.binding(id))
-            require(binding.uid == uid && binding.linked && binding.sharedOwner == remote.member?.owner)
             binding to dao.read(row)
         }
         if (current == null) {
             val server = requireNotNull(head)
+            check(server.count != INITIAL_UPLOAD_COUNT)
             val incoming = download(id, server)
             val log = remote.events(id, 0, server.generation)
             db.withTransaction {
@@ -83,7 +88,8 @@ class SyncEngine(
             }
             return null
         }
-        var (binding, snapshot) = current
+        var binding = current.first
+        var snapshot = current.second ?: return null
         val generation = head?.generation ?: 0L
         if (generation < binding.generation) return null
         if (head != null && head.member != null) {
@@ -116,6 +122,7 @@ class SyncEngine(
         }
         val dirty = snapshot.row.audit.revision != binding.acknowledged
         if (head != null && generation > binding.generation) {
+            check(head.count != INITIAL_UPLOAD_COUNT)
             val server = if (dirty) download(id, head) else {
                 val delta = remote.rows(id, head, binding.generation)
                 val rows = (snapshot.records() + delta).filterValues { it.isNotEmpty() }
@@ -154,8 +161,12 @@ class SyncEngine(
             if (conflicts.isNotEmpty() || candidate == null) return Conflict(id, snapshot.domain(),
                 server.domain(), generation, conflicts, binding.sharedOwner != null)
         }
-        while (snapshot.row.audit.revision != binding.acknowledged) {
-            binding = upload(binding, snapshot)
+        if (snapshot.row.audit.revision != binding.acknowledged) {
+            val plan = UploadPlan(binding, snapshot.records(), db.journal().pending(id), remote.journaled,
+                snapshot.row.audit.revision)
+            do {
+                binding = upload(binding, snapshot, plan)
+            } while (snapshot.row.audit.revision != binding.acknowledged)
         }
         return null
     }
@@ -166,73 +177,81 @@ class SyncEngine(
         return full.snapshot(id)
     }
 
-    private suspend fun upload(binding: Binding, snapshot: Snapshot): Binding {
+    private suspend fun upload(binding: Binding, snapshot: Snapshot, plan: UploadPlan): Binding {
         val id = binding.profileId
-        val records = snapshot.records()
-        val prior = binding.baseline()
-        val changes = records.filter { (key, row) ->
-            key.startsWith("profiles_") || row.modifiedSince(prior[key])
-        }.toMutableMap()
-        val pending = db.journal().pending(id)
-        // Each intermediate offline edit is committed separately from the next edit to that
-        // entry. Three receipts per transaction fit the rules' cross-document access budget.
-        val generated = changes.values.any { it["scheduleId"] != null }
-        val batchSize = if (generated) 2 else 3
-        val take = if (remote.journaled) pending.distinctBy { it.entryId }.take(batchSize) else pending
-        val partial = if (remote.journaled) {
-            val selected = take.mapTo(mutableSetOf()) { "entries_${it.entryId}" }
-            val keys = changes.keys.filter { it.startsWith("entries_") }
-            selected.addAll(keys.filterNot { it in selected }.take(batchSize - selected.size))
-            for (key in keys) if (key !in selected) changes.remove(key)
-            take.forEach { changes["entries_${it.entryId}"] = it.afterJson.fields() }
-            // A skip checks two other documents. Keep skip-only batches small and
-            // reserve the entire access budget for receipts when posting transactions.
-            val deferred = changes.keys.filter { it.startsWith("skips_") }
-                .drop(if (selected.isEmpty()) 4 else 0)
-            deferred.forEach(changes::remove)
-            keys.any { it !in selected } || take.size != pending.size || deferred.isNotEmpty()
-        } else false
-        val stamps = prior + changes.fingerprints()
-        val uploading = binding.copy(
-            pendingToken = if (binding.pendingToken != null && binding.attemptedStamps == stamps.encoded())
-                binding.pendingToken else newId(),
-            attempted = if (partial) 0 else snapshot.row.audit.revision, attemptedStamps = stamps.encoded(),
-            attemptedEvents = take.joinToString(",") { it.seq.toString() }
-        )
+        val batch = plan.next()
+        val sequences = batch.events.joinToString(",") { it.seq.toString() }
+        val token = if (binding.pendingToken != null && binding.attemptedStamps == batch.delta &&
+            binding.attemptedEvents == sequences) binding.pendingToken else newId()
+        val uploading = binding.copy(pendingToken = token, attempted = batch.attemptedRevision,
+            attemptedStamps = batch.delta, attemptedEvents = sequences)
         db.withTransaction {
             requireUnchanged(binding, snapshot)
-            if (binding != uploading) links.put(uploading)
+            if (binding != uploading) links.beginAttempt(id, token, batch.attemptedRevision, batch.delta, sequences)
         }
         check(active())
-        val next = remote.push(id, binding.generation, checkNotNull(uploading.pendingToken), stamps.size, changes)
-        return acknowledge(uploading, next)
+        val next = remote.push(id, binding.generation, token, batch.count, batch.changes)
+        return acknowledge(uploading, next, plan = plan)
     }
 
+    private fun Binding.progress() = copy(stamps = "", attemptedStamps = "")
+
     private suspend fun requireUnchanged(binding: Binding, snapshot: Snapshot) {
-        check(active() && links.binding(binding.profileId) == binding)
+        check(active() && links.metadata(binding.profileId) == binding.progress())
         check(links.profile(binding.profileId)?.audit?.revision == snapshot.row.audit.revision)
     }
 
-    private suspend fun queued(id: String): Set<String> =
-        db.journal().pending(id).mapTo(mutableSetOf()) { "entries_${it.entryId}" }
+    private suspend fun queued(id: String): Map<String, Long> {
+        val first = mutableMapOf<String, Long>()
+        for (event in db.journal().pending(id)) {
+            val key = "entries_${event.entryId}"
+            if (key !in first) first[key] = event.afterJson.fields().getValue("revision") as Long
+        }
+        return first
+    }
 
     private suspend fun Merge.retireConverged(id: String) {
         for (key in converged) db.journal().supersede(id, key.removePrefix("entries_"))
     }
 
-    private suspend fun acknowledge(binding: Binding, head: Head, received: List<LedgerEvent>? = null): Binding {
-        val events = received ?: remote.events(binding.profileId, binding.historyCursor, head.generation)
+    // A count alone cannot prove that this operation committed the queued edits.
+    private suspend fun acknowledge(
+        binding: Binding, head: Head, received: List<LedgerEvent>? = null, plan: UploadPlan? = null
+    ): Binding {
+        val id = binding.profileId
+        val events = received ?: remote.events(id, binding.historyCursor, head.generation)
+        val receipts = binding.attemptedEvents.orEmpty().split(',').mapNotNull(String::toLongOrNull)
+        val delta = binding.attemptedStamps.startsWith("+")
+        if (remote.journaled) {
+            val accepted = events.filter { it.generation == head.generation && it.actor == uid &&
+                it.eventId == "${head.operation}_${it.entryId}" }.associateBy { it.entryId }
+            if (delta) {
+                val stamps = binding.copy(stamps = binding.attemptedStamps.drop(1)).baseline()
+                for ((key, digest) in stamps) if (key.startsWith("entries_")) {
+                    val receipt = checkNotNull(accepted[key.removePrefix("entries_")])
+                    check(receipt.afterJson.fields().fingerprint() == digest)
+                }
+            }
+            if (receipts.isNotEmpty()) {
+                val selected = db.journal().attempted(id, receipts)
+                check(selected.size == receipts.size && selected.all {
+                    accepted[it.entryId]?.afterJson?.fields() == it.afterJson.fields()
+                })
+            }
+        }
+        val compact = when {
+            !delta -> binding.attemptedStamps // Existing pending attempt from an older installation
+            plan != null && binding.attempted > 0L -> plan.compact()
+            else -> null
+        }
         return db.withTransaction {
-            check(active() && binding.uid == uid && binding == links.binding(binding.profileId))
+            check(active() && binding.uid == uid && binding.progress() == links.metadata(id))
             check(head.operation == binding.pendingToken && head.generation == binding.generation + 1)
-            val receipts = binding.attemptedEvents.orEmpty().split(',').mapNotNull(String::toLongOrNull)
-            if (remote.journaled) check(events.size >= receipts.size)
-            receipts.chunked(500).forEach { db.journal().acknowledge(binding.profileId, it) }
+            receipts.chunked(500).forEach { db.journal().acknowledge(id, it) }
             events.forEach { db.journal().add(it) }
-            binding.copy(generation = head.generation, acknowledged = binding.attempted,
-                stamps = binding.attemptedStamps, pendingToken = null, attempted = 0, attemptedStamps = "",
-                attemptedEvents = null, historyCursor = head.generation,
-                conflictAt = null, successAt = System.currentTimeMillis()).also { links.put(it) }
+            links.commitAttempt(id, head.generation, compact, System.currentTimeMillis())
+            // During an uninterrupted upload, the plan already owns the current baseline.
+            checkNotNull(if (plan == null) links.binding(id) else links.metadata(id))
         }
     }
 
@@ -317,6 +336,25 @@ class SyncEngine(
         check(active())
         if (previous == null) check(links.profile(id) == null)
         s.domain()
+        // Most remote updates change only postings. The validated prior snapshot belongs
+        // to this profile and its revision was rechecked in this same Room transaction.
+        if (previous != null && s.accounts == previous.accounts && s.members == previous.members &&
+            s.categories == previous.categories && s.favorites == previous.favorites &&
+            s.budgets == previous.budgets && s.plans == previous.plans && s.schedules == previous.schedules &&
+            s.skips == previous.skips) {
+            val prior = previous.entries.associateBy { it.id }
+            if (s.entries.count { it.id in prior } == prior.size) {
+                dao.putProfile(s.row)
+                for (row in s.entries) {
+                    val old = prior[row.id]
+                    // An insert must still fail on a collision with a different profile.
+                    if (old == null) links.addEntry(row)
+                    else if (old != row) dao.putEntry(row)
+                }
+                check(active())
+                return
+            }
+        }
         for (identity in (s.members.mapNotNull { it.identityId } + s.row.ownerId).distinct()) {
             dao.ensureIdentity(IdentityRow(identity, null, s.row.audit.copy(deletedAt = null)))
         }

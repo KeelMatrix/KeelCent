@@ -47,8 +47,7 @@
     <string name="dark_mode">Тёмное</string>
     <string name="lang_en">Английский</string>
     <string name="lang_ru">Русский</string>
-    <string name="future">В планах</string>
-    <string name="planned">Расширенная аналитика, настраиваемые отчёты и интерактивные диаграммы</string>
+
     <string name="edit_profile">Переименовать профиль</string>
     <string name="new_profile">Создать профиль</string>
     <string name="new_account">Добавить счёт</string>

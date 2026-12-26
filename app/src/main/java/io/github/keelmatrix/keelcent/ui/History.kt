@@ -5,6 +5,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FileDownload
+import io.github.keelmatrix.keelcent.portability.mayExport
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,6 +37,7 @@ fun History(
     onEntry: (Entry) -> Unit,
     onBack: (() -> Unit)?,
     displayUnit: MoneyUnit? = null,
+    onExport: ((HistoryFilter) -> Unit)? = null,
     onFilterChange: ((HistoryFilter) -> Unit)? = null
 ) {
     var local by rememberSaveable(profile.viewerKey, profile.id, initial) { mutableStateOf(initial) }
@@ -73,6 +76,9 @@ fun History(
                 fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
+            if (onExport != null && profile.mayExport()) IconButton({ onExport(filter) }) {
+                Icon(Icons.Rounded.FileDownload, stringResource(R.string.files_export))
+            }
         }
         val filters: @Composable () -> Unit = {
             FilterControls(profile, filter, change, includeDates = true)

@@ -44,6 +44,9 @@ fun Onboarding(model: KeelViewModel, content: @Composable () -> Unit = {}) {
             Text(stringResource(R.string.mg_welcome), style = MaterialTheme.typography.headlineMedium)
             ManagementHint(stringResource(R.string.mg_first_subtitle), Modifier.padding(top = 6.dp, bottom = 18.dp))
             ProfileForm(model) {}
+            TextButton(onClick = { model.openFiles(restore = true) }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.files_restore))
+            }
             DeletedProfiles(model)
         }
     }

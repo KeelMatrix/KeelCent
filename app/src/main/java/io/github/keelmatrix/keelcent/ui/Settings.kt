@@ -56,6 +56,7 @@ fun Settings(
     preferences: UiPreferences,
     cloud: @Composable () -> Unit = {},
     rates: @Composable () -> Unit = {},
+    onFiles: (() -> Unit)? = null,
     open: (Panel) -> Unit
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -72,13 +73,24 @@ fun Settings(
             Setting(Panel.CURRENCY, Icons.Rounded.CurrencyExchange, profile.unit.name, open)
             Setting(Panel.TRASH, Icons.Rounded.DeleteOutline, profile.trash.size.toString(), open)
         }
+        if (onFiles != null) {
+            Spacer(Modifier.height(14.dp))
+            Surface(onClick = onFiles, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.FolderOpen, null, tint = MaterialTheme.colorScheme.secondary)
+                    Spacer(Modifier.width(12.dp))
+                    Text(stringResource(R.string.files_section), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.outline)
+                }
+            }
+        }
         Section(R.string.preferences) {
             rates()
             Setting(Panel.APPEARANCE, Icons.Rounded.Contrast, stringResource(preferences.appearance.title), open)
             Setting(Panel.LANGUAGE, Icons.Rounded.Translate, stringResource(preferences.language.title), open)
         }
         Caption(R.string.mg_offline, R.string.mg_offline_hint)
-        Caption(R.string.future, R.string.planned)
+
         Text(stringResource(R.string.app_name) + "  ·  " + BuildConfig.VERSION_NAME, style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
     }

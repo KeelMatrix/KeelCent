@@ -14,6 +14,7 @@ import io.github.keelmatrix.keelcent.data.*
 import io.github.keelmatrix.keelcent.storage.KeelDatabase
 import io.github.keelmatrix.keelcent.storage.LedgerStore
 import io.github.keelmatrix.keelcent.storage.LedgerEvent
+import io.github.keelmatrix.keelcent.portability.*
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
@@ -47,6 +48,9 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     private var observation: Job? = null
     @Volatile private var sessionUid: String? = null
     private var occurrenceJob: Job? = null
+    @Volatile private var fileToken: Any? = null
+    internal var files by mutableStateOf<DataFiles?>(null)
+        private set
     var sessionKey by mutableIntStateOf(0)
         private set
 
@@ -105,8 +109,40 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     fun link(profile: Profile) = write { session.associate(profile) }
     fun resolve(conflict: Conflict, keepLocal: Boolean) = write { session.resolve(conflict, keepLocal) }
 
+    internal fun openFiles(initial: HistoryFilter? = null, restore: Boolean = false) {
+        if (files != null || loading || failed) return
+        val uid = sessionUid
+        val app = getApplication<Application>()
+        val token = Any()
+        fileToken = token
+        val auth = if (BuildConfig.CLOUD_CONFIGURED)
+            com.google.firebase.auth.FirebaseAuth.getInstance() else null
+        val activeSession = { fileToken === token && sessionUid == uid && auth?.currentUser?.uid == uid }
+        val profile = if (restore) null else current
+        val writer = profile?.let { p ->
+            val source = if (p.ownerUid == null) db else KeelDatabase.shared(app, requireNotNull(uid))
+            PortableStore(source, uid, p, {
+                activeSession() && current?.let { viewed ->
+                    viewed.id == p.id && viewed.ownerUid == p.ownerUid && viewed.mayExport()
+                } == true
+            }) { binding ->
+                sharing?.exportAllowed(checkNotNull(binding.sharedOwner), p.id, binding.grantVersion, binding.generation)
+                    ?: false
+            }
+        }
+        files = DataFiles(profile, initial, viewModelScope, DocumentIO(app.contentResolver, app.cacheDir),
+            writer, RestoreStore(db, uid), activeSession, ::select) { profiles.map { it.name.en } }
+    }
+
+    internal fun closeFiles() {
+        fileToken = null
+        files?.close()
+        files = null
+    }
+
     private fun observe(uid: String?, force: Boolean = false) {
         if (!force && observation != null && sessionUid == uid) return
+        closeFiles()
         observation?.cancel()
         occurrenceJob?.cancel()
         sessionUid = uid

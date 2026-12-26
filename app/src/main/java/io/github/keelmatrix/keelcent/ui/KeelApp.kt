@@ -45,6 +45,14 @@ enum class Panel { PROFILES, ACCOUNTS, PAYERS, CATEGORIES, BUDGETS, RECURRING, C
 @Composable
 fun KeelApp(model: KeelViewModel) {
     val current = model.current
+    model.files?.let { files ->
+        key(files) {
+            CompositionLocalProvider(LocalPrivacyMask provides model.preferences.masked,
+                LocalReportingDay provides model.today) {
+                FileCenter(model, files)
+            }
+        }
+    }
     if (model.error) AlertDialog(
         onDismissRequest = model::dismissError,
         title = { Text(stringResource(R.string.write_error)) },
@@ -157,7 +165,8 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                             }
                         }
                         drill != null -> History(profile, today, drill!!, { entryId = it.id }, ::back,
-                            displayUnit = if (tab == Page.REPORTS) chartUnit else null) { drill = it }
+                            displayUnit = if (tab == Page.REPORTS) chartUnit else null,
+                            onExport = { model.openFiles(it) }) { drill = it }
                         panel == Panel.TRASH -> Trash(model, profile, { model.trash(it, false) }, ::back)
                         panel == Panel.RECURRING -> Recurring(model, profile, ::back)
                         panel == Panel.BUDGETS -> Budgets(profile, today, model::setBudget, {
@@ -178,7 +187,8 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                                     onRecurring = { panel = Panel.RECURRING },
                                     cloudAction = { CloudPanel(model, compact = true) }
                                 )
-                                Page.HISTORY -> History(profile, today, historyQuery, { entryId = it.id }, null) {
+                                Page.HISTORY -> History(profile, today, historyQuery, { entryId = it.id }, null,
+                                    onExport = { model.openFiles(it) }) {
                                     val base = (sharedQuery ?: ReportQuery(preset = PeriodPreset.ALL))
                                     sharedQuery = base.copy(filter = historyQuery).edited(it)
                                 }
@@ -186,9 +196,11 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                                     model.preferences.masked,
                                     unmask = { model.prefer(model.preferences.copy(masked = false)) },
                                     unit = chartUnit, setUnit = { chartUnit = it },
+                                    onExport = { model.openFiles(it) },
                                     onBudgets = { panel = Panel.BUDGETS }) { drill = it }
                                 Page.SETTINGS -> Settings(profile, model.preferences,
-                                    cloud = { CloudPanel(model) }, rates = { ExchangeRates(model) }) { panel = it }
+                                    cloud = { CloudPanel(model) }, rates = { ExchangeRates(model) },
+                                    onFiles = { model.openFiles() }) { panel = it }
                             }
                         }
                     }

@@ -53,6 +53,7 @@ internal fun Reports(
     shared: ReportQuery? = null, onChange: ((ReportQuery) -> Unit)? = null,
     masked: Boolean = false, unmask: () -> Unit = {}, onBudgets: () -> Unit = {},
     unit: MoneyUnit = profile.unit, setUnit: (MoneyUnit) -> Unit = {},
+    onExport: ((HistoryFilter) -> Unit)? = null,
     onDrill: (HistoryFilter) -> Unit
 ) {
     if (profile.deleted || Right.VIEW !in profile.rights) return
@@ -100,7 +101,7 @@ internal fun Reports(
             if (!masked) FilterControls(profile, active, { next ->
                 val dated = query.copy(filter = active)
                 change(if (next.withoutDates() == next) query.copy(filter = span.applyTo(next)) else dated.edited(next))
-            }, includeDates = false)
+            }, includeDates = false, onExport = onExport)
         }
     }
 }

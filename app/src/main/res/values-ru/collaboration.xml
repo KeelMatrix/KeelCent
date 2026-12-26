@@ -92,7 +92,7 @@
     <string name="co_right_recurring">Управление регулярными операциями</string>
     <string name="co_access">Права доступа</string>
     <string name="co_ledger">Операции</string>
-    <string name="co_future">Права для будущих функций</string>
+
     <string name="co_apply">Сохранить права</string>
     <string name="co_apply_to">Изменить доступ для %1$s?</string>
     <string name="co_remove">Удалить участника</string>

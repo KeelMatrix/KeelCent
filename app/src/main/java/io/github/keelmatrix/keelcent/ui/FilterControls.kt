@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.keelmatrix.keelcent.R
+import io.github.keelmatrix.keelcent.portability.mayExport
 import io.github.keelmatrix.keelcent.data.*
 
 @Composable
@@ -63,7 +64,8 @@ private enum class FilterDialog { DATES, ADVANCED, SAVED }
 
 @Composable
 internal fun FilterControls(
-    profile: Profile, filter: HistoryFilter, onChange: (HistoryFilter) -> Unit, includeDates: Boolean
+    profile: Profile, filter: HistoryFilter, onChange: (HistoryFilter) -> Unit, includeDates: Boolean,
+    onExport: ((HistoryFilter) -> Unit)? = null
 ) {
     var dialog by remember(profile.id, profile.viewerKey) { mutableStateOf<FilterDialog?>(null) }
     val focus = LocalFocusManager.current
@@ -101,6 +103,9 @@ internal fun FilterControls(
             }
             IconButton(onClick = { show(FilterDialog.SAVED) }) {
                 Icon(Icons.Rounded.Bookmarks, stringResource(R.string.f7_presets))
+            }
+            if (onExport != null && profile.mayExport()) IconButton({ focus.clearFocus(); onExport(filter) }) {
+                Icon(Icons.Rounded.FileDownload, stringResource(R.string.files_export))
             }
         }
         if (includeDates || active) Row(

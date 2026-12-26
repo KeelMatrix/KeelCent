@@ -92,7 +92,7 @@
     <string name="co_right_recurring">Manage recurring transactions</string>
     <string name="co_access">Permissions</string>
     <string name="co_ledger">Transactions</string>
-    <string name="co_future">Permissions for future features</string>
+
     <string name="co_apply">Save permissions</string>
     <string name="co_apply_to">Change access for %1$s?</string>
     <string name="co_remove">Remove member</string>

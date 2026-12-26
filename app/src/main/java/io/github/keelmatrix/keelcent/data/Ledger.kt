@@ -1,5 +1,6 @@
 package io.github.keelmatrix.keelcent.data
 
+import io.github.keelmatrix.keelcent.cloud.Right
 import java.io.Serializable
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -92,7 +93,11 @@ data class Profile(
     val trash: List<Entry> = emptyList(),
     val revision: Long = 1,
     val deleted: Boolean = false,
-    val budgetUnits: Map<Category, MoneyUnit> = budgets.keys.associateWith { unit }
+    val budgetUnits: Map<Category, MoneyUnit> = budgets.keys.associateWith { unit },
+    val ownerUid: String? = null,
+    val rights: Set<Right> = Right.entries.toSet(),
+    val payerId: String? = null,
+    val recordedHere: Set<String>? = null
 ) {
     val activeAccounts = accounts.filterNot { it.archived }
     val activeMembers = members.filterNot { it.archived }

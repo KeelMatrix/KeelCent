@@ -7,19 +7,20 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [IdentityRow::class, ActorRow::class, ProfileRow::class, MemberRow::class,
-        AccountRow::class, CategoryRow::class, EntryRow::class, BudgetRow::class, FavoriteRow::class, Binding::class],
-    version = 4, exportSchema = true
+        AccountRow::class, CategoryRow::class, EntryRow::class, BudgetRow::class, FavoriteRow::class, Binding::class, LedgerEvent::class],
+    version = 5, exportSchema = true
 )
 abstract class KeelDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
     abstract fun sync(): SyncDao
+    abstract fun journal(): JournalDao
 
     companion object {
         @Volatile private var instance: KeelDatabase? = null
 
         fun open(context: Context, name: String): KeelDatabase =
             Room.databaseBuilder(context.applicationContext, KeelDatabase::class.java, name)
-                .addMigrations(chronologyIndex, multiCurrency, syncMigration)
+                .addMigrations(chronologyIndex, multiCurrency, syncMigration, collaborationMigration)
                 .build()
 
         private val chronologyIndex = object : Migration(1, 2) {
@@ -38,6 +39,14 @@ abstract class KeelDatabase : RoomDatabase() {
                 }
                 db.execSQL("ALTER TABLE entries ADD COLUMN quotes TEXT NOT NULL DEFAULT ''")
             }
+        }
+
+        private val caches = mutableMapOf<String, KeelDatabase>()
+
+        // Independent files avoid UUID collisions when two accounts share a profile on one phone.
+        fun shared(context: Context, uid: String): KeelDatabase = synchronized(caches) {
+            require(uid.matches(Regex("[A-Za-z0-9_-]{1,128}")))
+            caches.getOrPut(uid) { open(context, "shared-$uid.db") }
         }
 
         fun instance(context: Context): KeelDatabase = instance ?: synchronized(this) {

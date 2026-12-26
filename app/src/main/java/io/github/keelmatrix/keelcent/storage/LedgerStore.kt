@@ -1,6 +1,7 @@
 package io.github.keelmatrix.keelcent.storage
 
 import androidx.room.withTransaction
+import io.github.keelmatrix.keelcent.cloud.fields
 import io.github.keelmatrix.keelcent.data.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -9,16 +10,24 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 /** The database is authoritative. Every write advances the profile revision in the same transaction. */
-class LedgerStore(private val db: KeelDatabase, private val uid: String? = null) : LedgerRepository {
+class LedgerStore(private val db: KeelDatabase, private val uid: String? = null, private val label: String = "") : LedgerRepository {
     private val dao = db.ledger()
+
+    private suspend fun scoped(p: Profile, binding: Binding?): Profile {
+        if (binding?.sharedOwner == null) return p
+        require(!binding.blocked && binding.uid == uid)
+        return p.copy(ownerUid = binding.sharedOwner, rights = binding.permissions(), payerId = binding.payerId,
+            recordedHere = db.journal().own(p.id, binding.uid).toSet())
+    }
 
     override val profiles: Flow<List<Profile>> = flow {
         var previous = emptyMap<String, Profile>()
         db.invalidationTracker.createFlow("profiles", "bindings").collect {
             val next = db.withTransaction {
                 db.sync().visible(uid).map { row ->
-                    previous[row.id]?.takeIf { it.revision == row.audit.revision }
-                        ?: dao.read(row).domain()
+                    val binding = db.sync().binding(row.id)
+                    previous[row.id]?.takeIf { it.revision == row.audit.revision && binding?.sharedOwner == null }
+                        ?: scoped(dao.read(row).domain(), binding)
                 }
             }
             previous = next.associateBy { it.id }
@@ -62,9 +71,20 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null)
             val row = rows.single { it.id == expected.id }
             check(row.audit.revision == expected.revision) { "Stale profile revision" }
             val persisted = dao.read(row)
-            val next = persisted.domain().applyChange(change)
+            val binding = db.sync().binding(row.id)
+            val profile = scoped(persisted.domain(), binding)
+            require(profile.can(change))
+            val next = profile.applyChange(change)
             if (change is Change.Rename) require(rows.none { it.id != next.id && it.name.equals(next.name.en, true) })
+            val actor = actor()
             Writer(dao, actor()).persist(persisted, next)
+            if (change is Change.Save || change is Change.Trash) {
+                val old = persisted.entries.associateBy { it.id }
+                val entry = dao.entries(row.id).single { old[it.id]?.audit?.revision != it.audit.revision }
+                db.journal().add(LedgerEvent(newId(), row.id, entry.id, uid ?: actor, label,
+                    entry.audit.updatedAt, old[entry.id]?.fields()?.json(), entry.fields().json(),
+                    if (binding?.linked == true) 0 else -1))
+            }
         }
     }
 }

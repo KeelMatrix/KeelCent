@@ -27,6 +27,9 @@ class MigrationTest {
     @Test
     fun migrateVersionThreeWithHistoricalConversion() = migrate(3, MoneyUnit.USD)
 
+    @Test
+    fun migrateVersionFourWithPendingLinkedProfile() = migrate(4, MoneyUnit.KWD)
+
     private fun migrate(version: Int, unit: MoneyUnit) = runBlocking(Dispatchers.IO) {
         val context: Context = RuntimeEnvironment.getApplication()
         val file = "migrate.db"
@@ -60,11 +63,14 @@ class MigrationTest {
                 if (version == 3) {
                     sql.execSQL("UPDATE entries SET currency='JPY',scale=0,quotes='USD:2:125:0.01' WHERE id='e'")
                 }
+                if (version == 4) {
+                    sql.execSQL("INSERT INTO bindings VALUES ('p','owner',1,5,0,'stamps','token',1,'attempt',10,NULL)")
+                }
                 sql.version = version
             }
             val db = KeelDatabase.open(context, file)
             try {
-                val profile = LedgerStore(db).profiles.first().single()
+                val profile = LedgerStore(db, if (version == 4) "owner" else null).profiles.first().single()
                 assertEquals(unit, profile.unit)
                 assertEquals(unit, profile.accounts.single().unit)
                 assertEquals(if (version == 3) MoneyUnit.JPY else unit, profile.entries.single().unit)
@@ -73,7 +79,11 @@ class MigrationTest {
                     assertEquals("USD:2:125:0.01", db.ledger().read(requireNotNull(db.sync().profile("p")))
                         .entries.single { it.id == "e" }.quotes)
                 }
-                assertEquals(null, db.sync().binding("p"))
+                if (version == 4) {
+                    assertEquals(Binding("p", "owner", true, 5, 0, "stamps", "token", 1, "attempt", 10),
+                        db.sync().binding("p"))
+                    assertEquals(emptyList<LedgerEvent>(), db.journal().pending("p"))
+                } else assertEquals(null, db.sync().binding("p"))
                 assertEquals(unit, profile.trash.single().unit)
                 assertEquals(2L, profile.trash.single().revision)
                 assertEquals(999L, profile.trash.single().amount)
@@ -82,7 +92,7 @@ class MigrationTest {
                 assertEquals(mapOf(unit to 875L), profile.balances)
                 assertEquals("Tea", profile.entries.single().note.en)
                 assertEquals(profile.members.single().id, profile.entries.single().memberId)
-                assertEquals(4, db.openHelper.readableDatabase.version)
+                assertEquals(5, db.openHelper.readableDatabase.version)
             } finally {
                 db.close()
             }

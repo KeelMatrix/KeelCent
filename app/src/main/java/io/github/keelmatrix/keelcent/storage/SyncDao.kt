@@ -20,7 +20,14 @@ data class Binding(
     val attempted: Long = 0,
     val attemptedStamps: String = "",
     val successAt: Long? = null,
-    val conflictAt: Long? = null
+    val conflictAt: Long? = null,
+    val sharedOwner: String? = null,
+    val rights: String? = null,
+    val payerId: String? = null,
+    @ColumnInfo(defaultValue = "0") val blocked: Boolean = false,
+    val attemptedEvents: String? = null,
+    @ColumnInfo(defaultValue = "0") val historyCursor: Long = 0,
+    @ColumnInfo(defaultValue = "0") val grantVersion: Long = 0
 )
 
 data class Checkpoint(@Embedded val binding: Binding, val revision: Long)
@@ -35,7 +42,10 @@ interface SyncDao {
 
     @Upsert suspend fun put(row: Binding)
 
-    @Query("SELECT p.* FROM profiles p LEFT JOIN bindings b ON b.profileId=p.id WHERE b.uid IS :uid ORDER BY p.rowid")
+    @Query("UPDATE bindings SET blocked=1 WHERE uid=:uid AND sharedOwner=:owner AND profileId=:id")
+    suspend fun block(uid: String, owner: String, id: String)
+
+    @Query("SELECT p.* FROM profiles p LEFT JOIN bindings b ON b.profileId=p.id WHERE b.uid IS :uid AND IFNULL(b.blocked,0)=0 ORDER BY p.rowid")
     suspend fun visible(uid: String?): List<ProfileRow>
 
     @Query("SELECT * FROM profiles WHERE id=:id")

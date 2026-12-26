@@ -60,23 +60,7 @@ internal fun Snapshot.records(): Records {
         ))
     }
     entries.forEach { item ->
-        result.put("entries_${item.id}", item.audit.fields() + mapOf(
-            "id" to item.id,
-            "profileId" to item.profileId,
-            "kind" to item.kind,
-            "amount" to item.amount,
-            "currency" to item.currency,
-            "categoryId" to item.categoryId,
-            "accountId" to item.accountId,
-            "toAccountId" to item.toAccountId,
-            "payerId" to item.payerId,
-            "localDay" to item.localDay,
-            "nanoOfDay" to item.nanoOfDay,
-            "zone" to item.zone,
-            "note" to item.note,
-            "scale" to item.scale.toLong(),
-            "quotes" to item.quotes
-        ))
+        result.put("entries_${item.id}", item.fields())
     }
     budgets.forEach { item ->
         result.put("budgets_${item.id}", item.audit.fields() + mapOf(
@@ -199,3 +183,21 @@ internal fun Records.snapshot(id: String): Snapshot {
     result.domain()
     return result
 }
+
+internal fun EntryRow.fields(): Fields = this.audit.fields() + mapOf(
+    "id" to this.id,
+    "profileId" to this.profileId,
+    "kind" to this.kind,
+    "amount" to this.amount,
+    "currency" to this.currency,
+    "categoryId" to this.categoryId,
+    "accountId" to this.accountId,
+    "toAccountId" to this.toAccountId,
+    "payerId" to this.payerId,
+    "localDay" to this.localDay,
+    "nanoOfDay" to this.nanoOfDay,
+    "zone" to this.zone,
+    "note" to this.note,
+    "scale" to this.scale.toLong(),
+    "quotes" to this.quotes
+)

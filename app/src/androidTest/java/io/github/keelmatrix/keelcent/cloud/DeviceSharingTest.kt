@@ -1,6 +1,8 @@
 package io.github.keelmatrix.keelcent.cloud
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -14,6 +16,9 @@ import com.google.firebase.firestore.Source
 import io.github.keelmatrix.keelcent.BuildConfig
 import io.github.keelmatrix.keelcent.data.*
 import io.github.keelmatrix.keelcent.storage.*
+import io.github.keelmatrix.keelcent.ui.QR_SIDE
+import io.github.keelmatrix.keelcent.ui.decodeInvitationPixels
+import io.github.keelmatrix.keelcent.ui.invitationPixels
 import java.io.File
 import java.time.LocalDate
 import java.util.UUID
@@ -43,8 +48,8 @@ class DeviceSharingTest {
         val id = args.getString("id")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val owner = when (phase) {
-            "seed", "invite", "grant", "parallel", "clash", "downgrade", "remove" -> true
-            "recipient", "accept", "offline", "resume", "resolve", "pending", "denied" -> false
+            "seed", "invite", "qr", "grant", "parallel", "clash", "downgrade", "remove" -> true
+            "recipient", "accept", "acceptQr", "offline", "resume", "resolve", "pending", "denied" -> false
             else -> error("Unknown sharing phase")
         }
         val variant = if (owner) "debug" else "debug2"
@@ -89,6 +94,23 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
     private val sharing = Collaboration(firestore, auth, uid)
     private val incoming = File(context.filesDir, "$fixture.in")
     private val outgoing = File(context.filesDir, "$fixture.out")
+    private val qr = File(context.filesDir, "$fixture.png")
+
+    private fun readInvitationPng(): String {
+        require(qr.length() in 1L..1_048_576L)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(qr.path, bounds)
+        require(bounds.outMimeType == "image/png" && bounds.outWidth == QR_SIDE && bounds.outHeight == QR_SIDE)
+        val bitmap = checkNotNull(BitmapFactory.decodeFile(qr.path))
+        try {
+            val pixels = IntArray(QR_SIDE * QR_SIDE)
+            bitmap.getPixels(pixels, 0, QR_SIDE, 0, 0, QR_SIDE, QR_SIDE)
+            return decodeInvitationPixels(QR_SIDE, QR_SIDE, pixels)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     private val rights = setOf(Right.VIEW, Right.CREATE, Right.EDIT_OWN, Right.DELETE_OWN, Right.RESTORE_OWN)
     private lateinit var pid: String
     private lateinit var engine: SyncEngine
@@ -166,13 +188,15 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
             engine = scoped(transport, uid)
             ownerPhase(phase)
         } else {
-            if (phase == "accept") {
+            if (phase == "accept" || phase == "acceptQr") {
                 check(db.ledger().profiles().isEmpty() && outgoing.readText() == email)
-                val code = incoming.readText().trim()
+                val image = phase == "acceptQr"
+                val code = if (image) readInvitationPng() else incoming.readText().trim()
                 val invite = sharing.inspect(code)
                 check(invite.profile == pid && invite.owner != uid)
                 sharing.accept(code)
-                check(incoming.delete() && outgoing.delete())
+                val consumed = if (image) qr else incoming
+                check(consumed.delete() && outgoing.delete())
             } else profile()
             val joined = firestore.document("users/$uid/joined/$pid").get(Source.SERVER).await()
             check(joined.getString("profile") == pid)
@@ -210,12 +234,27 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
                 outgoing.writeText(sharing.invite(uid, pid, recipient))
                 check(incoming.delete())
             }
+            "qr" -> {
+                // Encode only the single issued invitation for this isolated fixture.
+                val code = outgoing.readText()
+                val invitation = sharing.invitations(uid, pid).first().single()
+                check(invitation.token == code && invitation.status == InviteStatus.PENDING && !invitation.expired)
+                check(!qr.exists())
+                val bitmap = Bitmap.createBitmap(invitationPixels(code), QR_SIDE, QR_SIDE, Bitmap.Config.ARGB_8888)
+                try {
+                    qr.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                    check(readInvitationPng() == code)
+                } finally {
+                    bitmap.recycle()
+                }
+            }
             "grant" -> {
                 val viewer = participant()
                 check(viewer.rights == setOf(Right.VIEW) && outgoing.readText() == viewer.token)
                 sharing.link(viewer, profile().members.single { !it.owner }.id)
                 sharing.permissions(participant(), rights)
                 check(participant().rights == rights && outgoing.delete())
+                if (qr.exists()) check(qr.delete())
             }
             "parallel" -> {
                 check(profile().entries.size == 1)
@@ -248,7 +287,7 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
 
     private suspend fun memberPhase(phase: String, member: Participant) {
         when (phase) {
-            "accept" -> {
+            "accept", "acceptQr" -> {
                 sync()
                 check(profile().rights == setOf(Right.VIEW) && profile().entries.single().amount == 100L)
                 check(runCatching { add("Forbidden", 10) }.exceptionOrNull() is IllegalArgumentException)

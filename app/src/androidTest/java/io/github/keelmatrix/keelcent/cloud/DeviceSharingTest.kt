@@ -1,0 +1,340 @@
+package io.github.keelmatrix.keelcent.cloud
+
+import android.content.Context
+import android.os.Bundle
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.MemoryCacheSettings
+import com.google.firebase.firestore.Source
+import io.github.keelmatrix.keelcent.BuildConfig
+import io.github.keelmatrix.keelcent.data.*
+import io.github.keelmatrix.keelcent.storage.*
+import java.io.File
+import java.time.LocalDate
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Explicit, one-phase instrumentation. Use the same fresh synthetic name for all phases.
+ * Exchange only the two app-private files via a direct pipe. Never put identities or tokens
+ * in instrumentation arguments, shell command arguments, shared storage or test output.
+ */
+@RunWith(AndroidJUnit4::class)
+class DeviceSharingTest {
+    @Test
+    fun validate() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.containsKey("phase"))
+        val phase = requireNotNull(args.getString("phase"))
+        val fixture = requireNotNull(args.getString("profile"))
+        val project = requireNotNull(args.getString("project"))
+        val id = args.getString("id")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val owner = when (phase) {
+            "seed", "invite", "grant", "parallel", "clash", "downgrade", "remove" -> true
+            "recipient", "accept", "offline", "resume", "resolve", "pending", "denied" -> false
+            else -> error("Unknown sharing phase")
+        }
+        val variant = if (owner) "debug" else "debug2"
+        require(BuildConfig.DEBUG && BuildConfig.CLOUD_CONFIGURED)
+        require(context.packageName == "io.github.keelmatrix.keelcent.$variant")
+        require(context.packageName == BuildConfig.APPLICATION_ID)
+        require(fixture.matches(Regex("M5-validation-[0-9a-f]{16}")))
+        require(project.matches(Regex("[a-z][a-z0-9-]*-dev(-[a-z0-9-]+)?")))
+        require(FirebaseApp.getInstance().options.projectId == project)
+        if (phase == "seed") require(id == null) else require(id != null && UUID.fromString(id).toString() == id)
+
+        try {
+            runBlocking(Dispatchers.IO) {
+                withTimeout(90_000L) {
+                    val db = KeelDatabase.open(context, "$fixture.db")
+                    try {
+                        SharingFixture(context, db, fixture).run(phase, id, owner)
+                    } finally {
+                        db.close()
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            val line = failure.stackTrace.firstOrNull { it.fileName == "DeviceSharingTest.kt" }?.lineNumber
+            val code = (failure as? FirebaseFirestoreException)?.code?.name.orEmpty()
+            throw AssertionError("Sharing validation $phase failed at $line (${failure.javaClass.simpleName} $code)")
+        }
+    }
+}
+
+private class SharingFixture(context: Context, val db: KeelDatabase, val fixture: String) {
+    private val auth = FirebaseAuth.getInstance()
+    private val user = checkNotNull(auth.currentUser)
+    private val uid = user.uid
+    private val email = checkNotNull(user.email).lowercase()
+    private val store = LedgerStore(db, uid, email)
+    private val firestore = FirebaseFirestore.getInstance().apply {
+        firestoreSettings = FirebaseFirestoreSettings.Builder()
+            .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build()).build()
+    }
+    private val transport = FirestoreRemote(firestore, auth, uid)
+    private val sharing = Collaboration(firestore, auth, uid)
+    private val incoming = File(context.filesDir, "$fixture.in")
+    private val outgoing = File(context.filesDir, "$fixture.out")
+    private val rights = setOf(Right.VIEW, Right.CREATE, Right.EDIT_OWN, Right.DELETE_OWN, Right.RESTORE_OWN)
+    private lateinit var pid: String
+    private lateinit var engine: SyncEngine
+
+    private suspend fun profile(): Profile = store.profiles.first().single().also {
+        check(it.id == pid && it.name.en == fixture && !it.deleted)
+    }
+
+    private suspend fun sync() {
+        check(engine.sync().isEmpty())
+        val binding = checkNotNull(db.sync().binding(pid))
+        check(binding.acknowledged == profile().revision && binding.conflictAt == null)
+        check(db.journal().pending(pid).isEmpty())
+    }
+
+    private suspend fun add(label: String, amount: Long) {
+        val p = profile()
+        store.change(p, Change.Save(Entry(
+            id = "", kind = Kind.EXPENSE, amount = amount, unit = MoneyUnit.USD,
+            category = p.categories.first { it.icon == Symbol.GROCERIES },
+            accountId = p.accounts.single().id, toAccountId = null,
+            memberId = p.payerId ?: p.members.single { it.owner }.id,
+            date = LocalDate.of(2026, 4, 4), note = LocalName(label)
+        )))
+    }
+
+    private suspend fun guest() = profile().entries.single { it.note.en == "Guest" }
+
+    private suspend fun edit(amount: Long) {
+        store.change(profile(), Change.Save(guest().copy(amount = amount)))
+    }
+
+    private suspend fun verify(amount: Long) {
+        val p = profile()
+        check(p.entries.size == 3 && p.trash.isEmpty() && guest().amount == amount)
+        check(p.entries.associate { it.note.en to it.amount } ==
+            mapOf("Seed" to 100L, "Guest" to amount, "Parallel" to 400L))
+        check(guest().memberId == p.members.single { !it.owner }.id)
+        check(p.accountBalance(p.accounts.single().id) == 9_500L - amount)
+    }
+
+    private suspend fun participant() = sharing.roster(uid, pid).first().single().also {
+        val selected = sharing.invitations(uid, pid).first().single()
+        check(selected.status == InviteStatus.ACCEPTED && it.token == selected.token && it.email == selected.email)
+        check(it.uid != uid && it.owner == uid && it.profile == pid && it.active)
+    }
+
+    private suspend fun history(member: Participant) {
+        val events = db.journal().history(pid, guest().id).first().filter { it.generation > 0 }
+            .sortedBy { it.generation }
+        check(events.map { it.actor } == listOf(member.uid, member.uid, member.owner, member.uid, member.uid))
+        check(events.map { it.afterJson.fields()["amount"] } == listOf(200L, 225L, 250L, 250L, 250L))
+        check(events.first().beforeJson == null && events.first().label == member.email)
+        check(events[3].afterJson.fields()["deletedAt"] != null && events[4].afterJson.fields()["deletedAt"] == null)
+        check(events.zipWithNext().all { (a, b) -> a.afterJson.fields() == b.beforeJson?.fields() })
+    }
+
+    suspend fun run(phase: String, key: String?, owner: Boolean) {
+        check(user.isEmailVerified && auth.currentUser?.uid == uid)
+        if (phase == "seed") {
+            check(db.ledger().profiles().isEmpty() && transport.admin())
+            pid = store.create(fixture, MoneyUnit.USD, "Card", 10_000L)
+            InstrumentationRegistry.getInstrumentation().sendStatus(1, Bundle().apply {
+                putString("stream", "\nM5_ID=$pid\n")
+            })
+        } else pid = requireNotNull(key)
+        if (phase == "recipient") {
+            check(db.ledger().profiles().isEmpty() && !outgoing.exists())
+            outgoing.writeText(email)
+            return
+        }
+        if (owner) {
+            profile()
+            check(db.sync().binding(pid)?.uid == uid)
+            engine = scoped(transport, uid)
+            ownerPhase(phase)
+        } else {
+            if (phase == "accept") {
+                check(db.ledger().profiles().isEmpty() && outgoing.readText() == email)
+                val code = incoming.readText().trim()
+                val invite = sharing.inspect(code)
+                check(invite.profile == pid && invite.owner != uid)
+                sharing.accept(code)
+                check(incoming.delete() && outgoing.delete())
+            } else profile()
+            val joined = firestore.document("users/$uid/joined/$pid").get(Source.SERVER).await()
+            check(joined.getString("profile") == pid)
+            val ownerUid = checkNotNull(joined.getString("owner"))
+            val ledger = firestore.document("users/$ownerUid/ledgers/$pid")
+            val grant = checkNotNull(parseParticipant(ledger.collection("participants").document(uid)
+                .get(Source.SERVER).await()))
+            check(grant.uid == uid && grant.email == email && grant.owner == ownerUid && grant.profile == pid)
+            if (phase == "denied") {
+                check(!grant.active)
+                permissionDenied { ledger.get(Source.SERVER).await() }
+                db.sync().block(uid, ownerUid, pid)
+                check(store.profiles.first().isEmpty() && db.journal().pending(pid).size == 1)
+                return
+            }
+            engine = scoped(transport.forMember(grant), ownerUid)
+            memberPhase(phase, grant)
+        }
+        check(auth.currentUser?.uid == uid && LedgerStore(db).profiles.first().isEmpty())
+    }
+
+    private suspend fun ownerPhase(phase: String) {
+        when (phase) {
+            "seed" -> {
+                check(!firestore.document("users/$uid/ledgers/$pid").get(Source.SERVER).await().exists())
+                store.change(profile(), Change.Payer(null, "Guest payer"))
+                add("Seed", 100)
+                engine.link(profile())
+                sync()
+            }
+            "invite" -> {
+                check(!outgoing.exists() && sharing.invitations(uid, pid).first().isEmpty())
+                val recipient = incoming.readText().trim()
+                check(recipient != email)
+                outgoing.writeText(sharing.invite(uid, pid, recipient))
+                check(incoming.delete())
+            }
+            "grant" -> {
+                val viewer = participant()
+                check(viewer.rights == setOf(Right.VIEW) && outgoing.readText() == viewer.token)
+                sharing.link(viewer, profile().members.single { !it.owner }.id)
+                sharing.permissions(participant(), rights)
+                check(participant().rights == rights && outgoing.delete())
+            }
+            "parallel" -> {
+                check(profile().entries.size == 1)
+                add("Parallel", 400)
+                sync()
+            }
+            "clash" -> {
+                sync()
+                verify(225)
+                edit(250)
+                sync()
+            }
+            "downgrade", "remove" -> {
+                sync()
+                verify(250)
+                val member = participant()
+                history(member)
+                if (phase == "downgrade") {
+                    check(member.rights == rights)
+                    sharing.permissions(member, setOf(Right.VIEW))
+                } else {
+                    check(member.rights == setOf(Right.VIEW))
+                    sharing.remove(member)
+                    check(!sharing.roster(uid, pid).first().single().active)
+                }
+            }
+            else -> error("Unknown owner phase")
+        }
+    }
+
+    private suspend fun memberPhase(phase: String, member: Participant) {
+        when (phase) {
+            "accept" -> {
+                sync()
+                check(profile().rights == setOf(Right.VIEW) && profile().entries.single().amount == 100L)
+                check(runCatching { add("Forbidden", 10) }.exceptionOrNull() is IllegalArgumentException)
+                check(db.journal().pending(pid).isEmpty())
+            }
+            "offline" -> {
+                sync()
+                check(profile().rights == rights && profile().payerId != null)
+                firestore.disableNetwork().await()
+                add("Guest", 200)
+                edit(225)
+                check(db.journal().pending(pid).size == 2)
+            }
+            "resume" -> {
+                check(guest().amount == 225L && db.journal().pending(pid).size == 2)
+                sync()
+                verify(225)
+            }
+            "resolve" -> {
+                verify(225)
+                edit(275)
+                val conflict = engine.sync().single()
+                check(conflict.shared && conflict.keys == setOf("entries_${guest().id}"))
+                engine.resolve(conflict, keepLocal = false)
+                sync()
+                verify(250)
+                val original = profile().entries.single { it.note.en == "Seed" }
+                check(runCatching { store.change(profile(), Change.Trash(original, true)) }
+                    .exceptionOrNull() is IllegalArgumentException)
+                store.change(profile(), Change.Trash(guest(), true))
+                sync()
+                store.change(profile(), Change.Trash(profile().trash.single(), false))
+                sync()
+                verify(250)
+                history(member)
+                firestore.disableNetwork().await()
+                edit(300)
+                check(db.journal().pending(pid).size == 1)
+            }
+            "pending" -> {
+                check(member.rights == setOf(Right.VIEW))
+                permissionDenied { engine.sync() }
+                check(profile().rights == member.rights && db.journal().pending(pid).size == 1)
+                verify(300)
+                check(runCatching { edit(325) }.exceptionOrNull() is IllegalArgumentException)
+            }
+            else -> error("Unknown member phase")
+        }
+    }
+
+    private suspend fun permissionDenied(block: suspend () -> Unit) {
+        val error = runCatching { block() }.exceptionOrNull()
+        check(error is FirebaseFirestoreException && error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED)
+    }
+
+    /** Fetch the one known header, never a collection of unrelated profiles. */
+    private fun scoped(source: Remote, owner: String): SyncEngine {
+        val remote = object : Remote by source {
+            override suspend fun heads(): Map<String, Head> {
+                check(auth.currentUser?.uid == uid)
+                val doc = firestore.document("users/$owner/ledgers/$pid").get(Source.SERVER).await()
+                if (!doc.exists()) return emptyMap()
+                check(doc.getString("ownerId") == owner && doc.getLong("format") == 2L)
+                return mapOf(pid to Head(checkNotNull(doc.getLong("generation")), checkNotNull(doc.getString("operation")),
+                    checkNotNull(doc.getLong("count")).toInt(), source.member))
+            }
+
+            override fun watch() = flow { emit(heads()) }
+
+            override suspend fun rows(id: String, head: Head, since: Long): Records {
+                require(id == pid)
+                return source.rows(id, head, since).also {
+                    check(it.getValue("profiles_$pid")["name"] == fixture)
+                }
+            }
+
+            override suspend fun events(id: String, since: Long, through: Long): List<LedgerEvent> {
+                require(id == pid)
+                return source.events(id, since, through)
+            }
+
+            override suspend fun push(id: String, base: Long, operation: String, count: Int, changes: Records): Head {
+                require(id == pid && changes.getValue("profiles_$pid")["name"] == fixture)
+                return source.push(id, base, operation, count, changes)
+            }
+        }
+        return SyncEngine(db, uid, remote) { auth.currentUser?.uid == uid }
+    }
+}

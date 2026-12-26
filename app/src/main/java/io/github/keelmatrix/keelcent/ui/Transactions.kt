@@ -72,7 +72,8 @@ fun TransactionRow(
             Text(note.ifBlank { category }, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(3.dp))
-            Text("$payer · $description", color = MaterialTheme.colorScheme.onSurfaceVariant,
+            val recurring = if (entry.scheduleId == null) "" else "↻ "
+            Text("$recurring$payer · $description", color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(6.dp))
@@ -84,7 +85,7 @@ fun TransactionRow(
             if (destination == null) add(target)
             add(accountUnit)
             destination?.let { add(it) }
-            if (entry.kind == Kind.EXPENSE) add(profile.budgetUnit(entry.category))
+            if (entry.kind == Kind.EXPENSE) addAll(profile.budgetTargets(entry.category, entry.date))
             remove(entry.unit)
         }
         Column(Modifier.widthIn(max = if (units.isNotEmpty() || value.length > 16) 164.dp
@@ -100,7 +101,8 @@ fun TransactionRow(
                     destination != null && unit == accountUnit -> "← " + money(amount, unit)
                     else -> money(amount, unit)
                 }
-                Fitted(label, MaterialTheme.typography.bodySmall.copy(
+                val priced = if (entry.quotes[unit]?.estimated == true) "≈ $label" else label
+                Fitted(priced, MaterialTheme.typography.bodySmall.copy(
                     textAlign = TextAlign.End, color = if (amount == null) MaterialTheme.colorScheme.secondary
                         else MaterialTheme.colorScheme.onSurfaceVariant
                 ), min = 10)
@@ -153,6 +155,7 @@ fun EntryDetails(
             Spacer(Modifier.height(20.dp))
             if (entry.kind != Kind.TRANSFER) Detail(R.string.category, entry.category.transactionLabel(profile))
             Detail(R.string.date, displayDate(entry.date))
+            entry.scheduledDate?.let { Detail(R.string.rec_title, displayDate(it)) }
             Detail(R.string.tx_time, entry.time.format(DateTimeFormatter.ofPattern("HH:mm", appLocale())) +
                 " · " + entry.zone)
             Detail(entry.kind.memberRole(), profile.members.first { it.id == entry.memberId }.name.localized())
@@ -264,6 +267,10 @@ private fun ConversionDetails(profile: Profile, entry: Entry) {
             Text(if (quote == null) stringResource(R.string.fx_pending_unit, unit.name)
                 else money(quote.amount, unit), fontWeight = FontWeight.SemiBold,
                 color = if (quote == null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface)
+            if (quote != null) {
+                Text(quote.originLabel(), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (quote?.rate != null) {
                 val rate = if (appLocale().language == "ru") quote.rate.replace('.', ',') else quote.rate
                 Text("1 ${entry.unit.name} = $rate ${unit.name}", style = MaterialTheme.typography.bodySmall,

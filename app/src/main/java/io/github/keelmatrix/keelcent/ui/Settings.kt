@@ -30,6 +30,7 @@ private val Panel.title get() = when (this) {
     Panel.ACCOUNTS -> R.string.accounts
     Panel.CATEGORIES -> R.string.categories
     Panel.BUDGETS -> R.string.budgets
+    Panel.RECURRING -> R.string.rec_title
     Panel.CURRENCY -> R.string.mg_currency
     Panel.PAYERS -> R.string.mg_local_people
     Panel.TRASH -> R.string.mg_trash
@@ -54,6 +55,7 @@ fun Settings(
     profile: Profile,
     preferences: UiPreferences,
     cloud: @Composable () -> Unit = {},
+    rates: @Composable () -> Unit = {},
     open: (Panel) -> Unit
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -66,10 +68,12 @@ fun Settings(
             Setting(Panel.PAYERS, Icons.Rounded.Group, profile.activeMembers.size.toString(), open)
             if (Right.CATEGORIES in profile.rights) Setting(Panel.CATEGORIES, Icons.Rounded.Widgets, "", open)
             Setting(Panel.BUDGETS, Icons.Rounded.DonutLarge, "", open)
+            Setting(Panel.RECURRING, Icons.Rounded.Repeat, "", open)
             Setting(Panel.CURRENCY, Icons.Rounded.CurrencyExchange, profile.unit.name, open)
             Setting(Panel.TRASH, Icons.Rounded.DeleteOutline, profile.trash.size.toString(), open)
         }
         Section(R.string.preferences) {
+            rates()
             Setting(Panel.APPEARANCE, Icons.Rounded.Contrast, stringResource(preferences.appearance.title), open)
             Setting(Panel.LANGUAGE, Icons.Rounded.Translate, stringResource(preferences.language.title), open)
         }
@@ -124,7 +128,7 @@ fun Manage(panel: Panel, model: KeelViewModel, close: () -> Unit, onProfile: (St
             Panel.PAYERS -> ManagePayers(model)
             Panel.CURRENCY -> ManageCurrency(model)
             Panel.APPEARANCE, Panel.LANGUAGE -> ManagePreferences(panel, model, close)
-            Panel.BUDGETS, Panel.TRASH -> Unit
+            Panel.BUDGETS, Panel.TRASH, Panel.RECURRING -> Unit
         }
     }
 }

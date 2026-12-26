@@ -38,7 +38,7 @@ enum class Page(val title: Int, val icon: ImageVector) {
     SETTINGS(R.string.settings, Icons.Rounded.Settings)
 }
 
-enum class Panel { PROFILES, ACCOUNTS, PAYERS, CATEGORIES, BUDGETS, CURRENCY, TRASH, LANGUAGE, APPEARANCE }
+enum class Panel { PROFILES, ACCOUNTS, PAYERS, CATEGORIES, BUDGETS, RECURRING, CURRENCY, TRASH, LANGUAGE, APPEARANCE }
 
 @Composable
 fun KeelApp(model: KeelViewModel) {
@@ -140,9 +140,10 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                         }
                         drill != null -> History(profile, today, drill!!, { entryId = it.id }, ::back)
                         panel == Panel.TRASH -> Trash(model, profile, { model.trash(it, false) }, ::back)
+                        panel == Panel.RECURRING -> Recurring(model, profile, ::back)
                         panel == Panel.BUDGETS -> Budgets(profile, today, model::setBudget, {
                             drill = it
-                        }, ::back)
+                        }, ::back, onPlan = { model.change(Change.Plan(it), profile) })
                         else -> state.SaveableStateProvider("${tab.name}-${profile.id}") {
                             when (tab) {
                                 Page.HOME -> Home(
@@ -154,17 +155,18 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                                         navigate(Page.HISTORY)
                                     },
                                     onFilter = { drill = it },
+                                    onRecurring = { panel = Panel.RECURRING },
                                     cloudAction = { CloudPanel(model, compact = true) }
                                 )
                                 Page.HISTORY -> History(profile, today, HistoryFilter(), { entryId = it.id }, null)
                                 Page.REPORTS -> Reports(profile, today) { drill = it }
                                 Page.SETTINGS -> Settings(profile, model.preferences,
-                                    cloud = { CloudPanel(model) }) { panel = it }
+                                    cloud = { CloudPanel(model) }, rates = { ExchangeRates(model) }) { panel = it }
                             }
                         }
                     }
                     if (!adding && drill == null) {
-                        panel?.takeUnless { it == Panel.BUDGETS || it == Panel.TRASH }?.let { current ->
+                        panel?.takeUnless { it == Panel.BUDGETS || it == Panel.TRASH || it == Panel.RECURRING }?.let { current ->
                             Manage(current, model, close = { panel = null }, onProfile = {
                                 model.select(it)
                                 navigate(Page.HOME)

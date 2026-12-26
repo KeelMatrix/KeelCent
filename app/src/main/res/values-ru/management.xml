@@ -51,7 +51,7 @@
     <string name="mg_favorite_remove">Убрать «%1$s» из избранного</string>
     <string name="mg_last_category">Оставьте по одной активной основной категории доходов и расходов.</string>
     <string name="mg_parent_archived">Сначала восстановите родительскую категорию.</string>
-    <string name="mg_budget_protect">Перед отправкой в архив снимите лимит в разделе «Месячные бюджеты».</string>
+    <string name="mg_budget_protect">Перед архивацией завершите действующие и будущие лимиты в разделе «Бюджеты».</string>
     <string name="mg_archive_children">Подкатегории также станут недоступны для новых операций.</string>
     <string name="mg_first_subtitle">В профиле хранятся ваши счета и операции. Регистрация не нужна.</string>
     <string name="mg_manage_categories">Нажмите на категорию, чтобы изменить её. Отметьте звёздочкой избранные категории для быстрого ввода.</string>

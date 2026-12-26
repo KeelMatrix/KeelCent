@@ -277,7 +277,8 @@ private fun ConflictAction(conflict: Conflict, enabled: Boolean, model: KeelView
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ManagementHint(stringResource(R.string.cl_merge))
                 ManagementHint(stringResource(if (conflict.shared) R.string.cl_shared_history else R.string.cl_recovery))
-                Version(conflict.local, R.string.cl_device, choice == true) { choice = true }
+                if (conflict.committedSlot) ManagementHint(stringResource(R.string.cl_committed_slot))
+                else Version(conflict.local, R.string.cl_device, choice == true) { choice = true }
                 Version(conflict.remote, R.string.cl_server, choice == false) { choice = false }
                 Differences(conflict)
             }
@@ -323,7 +324,8 @@ private fun Version(profile: Profile, label: Int, selected: Boolean, choose: () 
 
 private enum class Field(val table: String) {
     PROFILE("profiles"), ENTRY("entries"), ACCOUNT("accounts"), MEMBER("members"),
-    CATEGORY("categories"), BUDGET("budgets"), FAVORITES("favorites")
+    CATEGORY("categories"), BUDGET("budgets"), FAVORITES("favorites"), PLAN("plans"),
+    SCHEDULE("schedules"), SKIP("skips")
 }
 
 private data class Difference(val field: Field, val id: String)
@@ -344,6 +346,9 @@ private fun changes(a: Profile, b: Profile, keys: Set<String>): List<Difference>
     fun Profile.limits() = budgets.entries.associate { it.key.id to (it.value to budgetUnit(it.key)) }
     if (a.name != b.name || a.unit != b.unit || a.deleted != b.deleted) include(Field.PROFILE, a.id)
     compare(Field.ENTRY, a.history(), b.history())
+    compare(Field.PLAN, a.plans.associateBy { it.id }, b.plans.associateBy { it.id })
+    compare(Field.SCHEDULE, a.schedules.associateBy { it.id }, b.schedules.associateBy { it.id })
+    compare(Field.SKIP, a.skips.associateBy { it.id }, b.skips.associateBy { it.id })
     compare(Field.ACCOUNT, a.accounts.associateBy { it.id }, b.accounts.associateBy { it.id })
     compare(Field.MEMBER, a.members.associateBy { it.id }, b.members.associateBy { it.id })
     compare(Field.CATEGORY, a.categories.associateBy { it.id }, b.categories.associateBy { it.id })
@@ -423,6 +428,36 @@ private fun DifferenceValue(profile: Profile, diff: Difference) {
         Field.BUDGET -> {
             val item = profile.budgets.entries.find { it.key.id == id }
             Text(if (item == null) absent else item.key.label() + " · " + money(item.value, profile.budgetUnit(item.key)))
+        }
+        Field.PLAN -> {
+            val plan = profile.plans.find { it.id == id }
+            if (plan == null) Text(absent) else {
+                Text(stringResource(R.string.budgets) + " · " + money(plan.amount, plan.unit))
+                Text(displayDate(plan.start) + " – " + displayDate(plan.end))
+                profile.categories.find { it.id == plan.categoryId }?.let { Text(it.label()) }
+            }
+        }
+        Field.SCHEDULE -> {
+            val schedule = profile.schedules.find { it.id == id }
+            if (schedule == null) Text(absent) else {
+                val item = schedule.template
+                Text(stringResource(R.string.rec_title) + " · " + money(item.amount, item.unit))
+                Text(item.category.transactionLabel(profile) + " · " + displayDate(item.date) + " · " + item.time)
+                val frequency = when (schedule.frequency) {
+                    Frequency.DAILY -> R.string.rec_daily
+                    Frequency.WEEKLY -> R.string.rec_weekly
+                    Frequency.MONTHLY -> R.string.rec_monthly
+                    Frequency.YEARLY -> R.string.rec_yearly
+                }
+                Text(stringResource(frequency) + " × " + schedule.interval + " · " + item.zone)
+                if (schedule.deleted) Text(stringResource(R.string.cl_deleted))
+                else if (schedule.paused) Text(stringResource(R.string.rec_paused))
+                if (item.note.en.isNotEmpty()) Text(item.note.localized())
+            }
+        }
+        Field.SKIP -> {
+            val skip = profile.skips.singleOrNull { it.id == id }
+            Text(if (skip == null) absent else stringResource(R.string.rec_skip) + " · " + displayDate(skip.date))
         }
         Field.FAVORITES -> Text(stringResource(R.string.add_favorites) + " · " +
             profile.favorites.map { it.label() }.joinToString())

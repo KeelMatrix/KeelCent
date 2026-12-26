@@ -227,10 +227,17 @@ private fun HistoryFilters(
                 }
             )
         }
-        HistoryMenu(
+        if (filter.from != null && filter.through != null) {
+            FilterChip(
+                selected = true,
+                onClick = { onChange(filter.copy(from = null, through = null)) },
+                label = { Text(displayDate(filter.from) + " – " + displayDate(filter.through)) },
+                trailingIcon = { Icon(Icons.Rounded.Close, stringResource(R.string.history_all_periods), Modifier.size(16.dp)) }
+            )
+        } else HistoryMenu(
             stringResource(R.string.history_period), stringResource(R.string.history_all_periods),
             months, filter.month, { monthName(it) }
-        ) { onChange(filter.copy(month = it)) }
+        ) { onChange(filter.copy(month = it, from = null, through = null)) }
         val originals = remember(profile.entries) {
             profile.entries.map { it.unit }.distinct().sortedBy { it.name }
         }

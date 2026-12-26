@@ -167,12 +167,18 @@ internal fun describeChange(event: LedgerEvent, profile: Profile, context: Conte
         val note = row["note"] as String
         if (note.isNotEmpty()) put(R.string.note, note)
         val quotes = row["quotes"] as String
-        if (quotes.isNotEmpty()) put(R.string.jh_quotes, quotes.split(';').joinToString("\n") { text ->
-            val (iso, scale, minor, rate) = text.split(':')
-            val target = MoneyUnit.valueOf(iso, scale.toInt())
-            val value = formatMoney(minor.toLong(), target, locale)
+        if (quotes.isNotEmpty()) put(R.string.jh_quotes, Quote.decode(quotes).entries.joinToString("\n") { (target, quote) ->
+            val value = formatMoney(quote.amount, target, locale)
+            val rate = quote.rate.orEmpty()
             val decimal = if (locale.language == "ru") rate.replace('.', ',') else rate
-            if (rate.isEmpty()) value else "$value · 1 " + unit.name + " = $decimal $iso"
+            val detail = if (rate.isEmpty()) value else "$value · 1 ${unit.name} = $decimal ${target.name}"
+            val source = when {
+                quote.effectiveDate != null -> context.getString(R.string.rate_saved_estimate,
+                    quote.effectiveDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)))
+                quote.rate != null -> context.getString(R.string.rate_entered)
+                else -> context.getString(R.string.rate_settlement)
+            }
+            "$detail · $source"
         })
         if (previous != null) {
             put(R.string.jh_state, context.getString(if (row["deletedAt"] == null) R.string.jh_active else R.string.tx_trash))

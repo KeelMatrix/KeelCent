@@ -530,9 +530,9 @@ private fun EditMember(sharing: Sharing, profile: Profile, member: Participant) 
         val groups = listOf(
             R.string.co_ledger to listOf(Right.VIEW, Right.CREATE, Right.EDIT_OWN, Right.DELETE_OWN, Right.RESTORE_OWN,
                 Right.EDIT_OTHERS, Right.DELETE_OTHERS, Right.RESTORE_OTHERS),
-            R.string.profile to listOf(Right.ACCOUNTS, Right.CATEGORIES, Right.BUDGETS, Right.SETTINGS),
+            R.string.profile to listOf(Right.ACCOUNTS, Right.CATEGORIES, Right.BUDGETS, Right.RECURRING, Right.SETTINGS),
             R.string.co_people to listOf(Right.INVITE, Right.REMOVE, Right.PERMISSIONS),
-            R.string.co_future to listOf(Right.EXPORT, Right.RECURRING)
+            R.string.co_future to listOf(Right.EXPORT)
         )
         for ((label, rights) in groups) {
             val available = rights.filter { it in profile.rights }

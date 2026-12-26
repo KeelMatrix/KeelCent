@@ -45,7 +45,8 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     private var shared: LedgerStore? = null
     val deviceProfiles = LedgerStore(db).profiles
     private var observation: Job? = null
-    private var sessionUid: String? = null
+    @Volatile private var sessionUid: String? = null
+    private var occurrenceJob: Job? = null
     var sessionKey by mutableIntStateOf(0)
         private set
 
@@ -107,6 +108,7 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     private fun observe(uid: String?, force: Boolean = false) {
         if (!force && observation != null && sessionUid == uid) return
         observation?.cancel()
+        occurrenceJob?.cancel()
         sessionUid = uid
         sessionKey++
         loading = true
@@ -116,6 +118,8 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         val personal = app.personalPreferences(uid)
         prefs.edit { putString("activeIdentity", uid) }
+        io.github.keelmatrix.keelcent.rates.RateWorker.schedule(app)
+        io.github.keelmatrix.keelcent.storage.RecurringWorker.schedule(app)
         if (uid != null && !personal.contains("appearance") && !prefs.contains("migratedInterface")) {
             prefs.edit { putBoolean("migratedInterface", true) }
             prefer(loadPreferences(prefs))
@@ -136,6 +140,7 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
             }.collect {
                 profiles = it
                 loading = false
+                reconcileSchedules()
             }
         }
     }
@@ -144,7 +149,27 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() { session.close() }
     fun dismissError() { error = false }
     fun reload() { observe(sessionUid, true) }
-    fun refreshDate() { today = LocalDate.now() }
+    fun refreshDate() {
+        today = LocalDate.now()
+        reconcileSchedules()
+    }
+
+    private fun reconcileSchedules() {
+        if (loading || failed || profiles.none { it.schedules.isNotEmpty() }) return
+        val uid = sessionUid
+        val stores = listOfNotNull(repository, shared)
+        occurrenceJob?.cancel()
+        occurrenceJob = viewModelScope.launch {
+            try {
+                val now = java.time.Instant.now()
+                for (store in stores) store.postDue(now) { sessionUid == uid }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (sessionUid == uid) error = true
+            }
+        }
+    }
 
     fun prefer(next: UiPreferences) {
         preferences = next
@@ -178,7 +203,7 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Wait for the committed revision before accepting another edit from this UI.
-    private fun change(change: Change, profile: Profile = active, done: () -> Unit = {}) = write {
+    internal fun change(change: Change, profile: Profile = active, done: () -> Unit = {}) = write {
         val owner = sessionKey
         val store = if (profile.ownerUid == null) repository else requireNotNull(shared)
         store.change(profile, change)

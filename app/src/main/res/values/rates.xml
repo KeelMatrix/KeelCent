@@ -1,0 +1,17 @@
+<resources>
+    <string name="rate_title">Exchange rates</string>
+    <string name="rate_intro">Frankfurter publishes daily reference rates. Use an estimate or enter the settled amount. Refreshing rates leaves saved transactions unchanged.</string>
+    <string name="rate_automatic">Automatic updates</string>
+    <string name="rate_manual_only">Manual only</string>
+    <string name="rate_frequency">Every %1$d h</string>
+    <string name="rate_refresh">Refresh rates</string>
+    <string name="rate_snapshot">Frankfurter · %1$s\nDownloaded %2$s</string>
+    <string name="rate_missing">No cached rate for this date. Refresh online, enter a conversion manually or leave it for later.</string>
+    <string name="rate_cached">Refresh failed. Showing cached rates.</string>
+    <string name="rate_no_pair">No usable estimate for %1$s on this date or the preceding seven days.</string>
+    <string name="rate_apply">Use estimate ≈ %1$s\nFrankfurter · %2$s</string>
+    <string name="rate_saved_estimate">Estimate · Frankfurter · %1$s</string>
+    <string name="rate_entered">Manually entered rate</string>
+    <string name="rate_settlement">Recorded settlement amount</string>
+    <string name="rate_privacy">KeelCent requests public tables for whole weeks. Amounts, selected currencies and personal details stay out of those requests. For gaps, the closest earlier rate within seven days is offered with its date.</string>
+</resources>

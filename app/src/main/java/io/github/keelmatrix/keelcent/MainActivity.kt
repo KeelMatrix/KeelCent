@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import io.github.keelmatrix.keelcent.ui.IndigoTheme
 import io.github.keelmatrix.keelcent.ui.KeelApp
 import java.util.Locale
+import androidx.lifecycle.repeatOnLifecycle
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<KeelViewModel>()
@@ -36,6 +37,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val options = model.preferences
+            LaunchedEffect(Unit) {
+                lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                    while (true) {
+                        kotlinx.coroutines.delay(60_000)
+                        model.refreshDate()
+                    }
+                }
+            }
             val dark = when (options.appearance) {
                 Appearance.SYSTEM -> isSystemInDarkTheme()
                 Appearance.LIGHT -> false

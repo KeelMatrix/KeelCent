@@ -120,6 +120,9 @@ fun Reports(
             picking = false
         }
         BreakdownSwitch(byMember) { byMember = it }
+        if (current.estimatedExpenses || current.estimatedIncome || previous.estimatedExpenses || previous.estimatedIncome) {
+            ManagementHint(stringResource(R.string.fx_includes_estimates))
+        }
         MissingConversions(current.missingExpenses, unit) {
             onDrill(HistoryFilter(month, Kind.EXPENSE, missingIn = unit))
         }
@@ -177,6 +180,21 @@ fun Reports(
                 }
             }
             OriginalAmounts(summary, unit, onDrill)
+        }
+        val date = if (month == latest) today else month.atEndOfMonth()
+        val budgets = remember(profile, date, today) { profile.budgetResults(date, today) }
+        if (budgets.isNotEmpty()) {
+            Spacer(Modifier.height(20.dp))
+            Text(stringResource(R.string.bp_as_of, displayDate(date)), style = MaterialTheme.typography.titleMedium)
+            ManagementHint(stringResource(R.string.bp_independent), Modifier.padding(vertical = 8.dp))
+            Surface(shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.padding(horizontal = 14.dp)) {
+                    budgets.forEachIndexed { index, row ->
+                        if (index > 0) HorizontalDivider()
+                        BudgetLine(profile, row, onDrill)
+                    }
+                }
+            }
         }
     }
 }

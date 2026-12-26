@@ -5,7 +5,6 @@
     <string name="fx_missing_in">Missing %1$s value</string>
     <string name="fx_remove_conversion">Remove conversion filter</string>
     <string name="fx_budget_unit">Limit currency</string>
-    <string name="fx_budget_pending">Partial budget figures. Expenses awaiting conversion — %1$d.</string>
     <string name="fx_chart_currency">Chart currency</string>
     <string name="fx_no_priced">No expenses with a known value in this currency.</string>
     <string name="fx_no_comparison">Comparison unavailable until both months have complete conversions.</string>

@@ -21,8 +21,6 @@
     <string name="total_balance">Total balance</string>
     <string name="show_balance">Show balance</string>
     <string name="hide_balance">Hide balance</string>
-    <string name="remaining">Budget left</string>
-    <string name="over_budget">Over budget</string>
     <string name="spent_of">%1$s of %2$s spent</string>
     <string name="recent">Recent transactions</string>
     <string name="all_entries">View all</string>
@@ -40,7 +38,7 @@
     <string name="accounts">Accounts</string>
     <string name="profiles">Profiles</string>
     <string name="categories">Categories</string>
-    <string name="budgets">Monthly budgets</string>
+    <string name="budgets">Budgets</string>
     <string name="preferences">Preferences</string>
     <string name="appearance">Appearance</string>
     <string name="language">Language</string>
@@ -50,14 +48,15 @@
     <string name="lang_en">English</string>
     <string name="lang_ru">Russian</string>
     <string name="future">Coming later</string>
-    <string name="planned">Automatic exchange rates, advanced budgets and recurring transactions</string>
+    <string name="planned">Advanced analytics, custom reports and interactive charts</string>
     <string name="edit_profile">Rename profile</string>
     <string name="new_profile">Create profile</string>
     <string name="new_account">Add account</string>
     <string name="title_name">Name</string>
     <string name="opening">Opening balance</string>
     <string name="select_profile">Switch profile</string>
-    <string name="no_budget">Set a monthly budget</string>
+    <string name="no_budget">Set a budget</string>
     <string name="currency_usd">US dollar</string>
     <string name="currency_kzt">Kazakhstani tenge</string>
+    <string name="fx_includes_estimates">≈ Totals include estimates based on reference rates.</string>
 </resources>

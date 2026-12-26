@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.keelmatrix.keelcent.R
 import io.github.keelmatrix.keelcent.data.*
+import io.github.keelmatrix.keelcent.rates.RateRepository
 import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
 import java.time.LocalDate
@@ -72,6 +74,7 @@ fun AddTransaction(
     onClose: () -> Unit,
     initial: Entry? = null,
     duplicate: Boolean = false,
+    template: Boolean = false,
     onSave: (Entry) -> Unit,
 ) {
     val editing = initial?.takeUnless { duplicate }
@@ -83,7 +86,10 @@ fun AddTransaction(
     var kind by rememberSaveable { mutableStateOf(initial?.kind ?: Kind.EXPENSE) }
     var unit by rememberSaveable { mutableStateOf(initial?.unit ?: profile.unit) }
     var raw by rememberSaveable { mutableStateOf(initial?.let { it.unit.decimal(it.amount) }.orEmpty()) }
-    var conversions by rememberSaveable { mutableStateOf(ConversionDraft.forEdit(initial, duplicate)) }
+    var conversions by rememberSaveable {
+        val draft = ConversionDraft.forEdit(initial, duplicate)
+        mutableStateOf(if (template) draft.withoutEstimates() else draft)
+    }
     val editRevision by rememberSaveable { mutableStateOf(editing?.revision) }
     val stale = editRevision != editing?.revision
     var note by rememberSaveable { mutableStateOf(initial?.note?.en.orEmpty()) }
@@ -121,8 +127,12 @@ fun AddTransaction(
     val category = if (transfer) Category.TRANSFER else profile.categories.find { it.id == chosen }
     val targets = conversionTargets(
         unit, kind, source?.unit, destination?.unit, profile.unit,
-        category?.let { profile.budgetUnits[profile.root(it)] }, conversions.inputs.keys
+        null, conversions.inputs.keys, category?.let { profile.budgetTargets(it, date) }.orEmpty()
     )
+    val lookup = if (targets.isNotEmpty() && !template && amount > 0L) {
+        val missing = targets.keys.any { it !in conversions.inputs }
+        rateLookup(date, missing && RateRepository.enabled(LocalContext.current))
+    } else null
     val swap = {
         val old = from
         from = to
@@ -140,16 +150,17 @@ fun AddTransaction(
     fun submit(draft: ConversionDraft) {
         if (amount > 0L && valid && category != null) {
             onSave(Entry(
-                id = editing?.id.orEmpty(), kind = kind, amount = amount, category = category,
+                id = if (template) "" else editing?.id.orEmpty(), kind = kind, amount = amount, category = category,
                 accountId = source.id, toAccountId = if (transfer) destination?.id else null,
                 memberId = person.id, date = date, note = LocalName(note.trim()),
-                time = time, zone = zone, revision = editRevision ?: 0L,
+                time = time, zone = zone, revision = if (template) 0L else editRevision ?: 0L,
                 unit = unit, quotes = draft.quotes(amount, unit),
             ))
         }
     }
     val missing = stringResource(R.string.tx_choose)
     val title = when {
+        template -> R.string.rec_template
         duplicate -> R.string.tx_duplicate_title
         editing != null -> R.string.tx_edit_title
         else -> R.string.add_title
@@ -189,7 +200,7 @@ fun AddTransaction(
                         Icon(Icons.Rounded.Close, stringResource(R.string.add_close))
                     }
                 }
-                KindSwitch(kind, availableTransfer) { next ->
+                KindSwitch(kind, availableTransfer, template) { next ->
                     if (next != kind) {
                         kind = next
                         conversions = conversions.reset()
@@ -197,7 +208,7 @@ fun AddTransaction(
                 }
                 EntryAmount(raw, unit, compact || targets.isNotEmpty()) { picker = EntryPicker.UNIT }
                 if (targets.isNotEmpty()) {
-                    ConversionButton(amount, unit, targets.keys, conversions) { picker = EntryPicker.CONVERSION }
+                    ConversionButton(amount, unit, targets.keys, conversions, lookup) { picker = EntryPicker.CONVERSION }
                 }
                 if (transfer) {
                     Row(
@@ -220,7 +231,7 @@ fun AddTransaction(
                     Field(Modifier.fillMaxWidth(), Icons.Rounded.GridView,
                         stringResource(R.string.add_category), missing) { picker = EntryPicker.CATEGORY }
                 }
-                if (!valid || !availableTransfer) {
+                if (!valid || !template && !availableTransfer) {
                     val hint = when {
                         stale -> R.string.fx_stale
                         !sourceValid || !targetValid -> R.string.tx_accounts_required
@@ -252,7 +263,7 @@ fun AddTransaction(
             }
         }
         val keypad: @Composable (Modifier) -> Unit = { modifier ->
-            AmountPad(modifier, raw, amount, unit, keyHeight, valid,
+            AmountPad(modifier, raw, amount, unit, keyHeight, valid, template,
                 onEdit = {
                     if (entryMinorUnits(it, unit) != amount) conversions = conversions.reset()
                     raw = it
@@ -289,7 +300,7 @@ fun AddTransaction(
         }
         EntryPicker.CONVERSION, EntryPicker.REVIEW -> {
             val saving = picker == EntryPicker.REVIEW
-            ConversionDialog(amount, unit, targets, conversions, saving, dismiss) { next ->
+            ConversionDialog(amount, unit, targets, conversions, saving, dismiss, lookup, template) { next ->
                 conversions = next
                 dismiss()
                 if (saving) submit(next)
@@ -330,8 +341,9 @@ fun AddTransaction(
             person, { it.name.localized() }, dismiss, { member = it.id }) {
             MemberAvatar(it)
         }
-        EntryPicker.DATE -> EntryDatePicker(date, time, zone, today, dismiss) { newDate, newTime ->
-            if (date != newDate || time != newTime) conversions = conversions.reset()
+        EntryPicker.DATE -> EntryDatePicker(date, time, zone,
+            if (template) LocalDate.of(9999, 12, 31) else today, dismiss) { newDate, newTime ->
+            if (date != newDate) conversions = conversions.withoutEstimates()
             date = newDate
             time = newTime
         }
@@ -341,11 +353,11 @@ fun AddTransaction(
 }
 
 @Composable
-private fun KindSwitch(selected: Kind, allowTransfer: Boolean, onChange: (Kind) -> Unit) {
+private fun KindSwitch(selected: Kind, allowTransfer: Boolean, template: Boolean, onChange: (Kind) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().selectableGroup()
         .background(colors.surfaceContainerLow, RoundedCornerShape(16.dp)).padding(3.dp)) {
-        Kind.entries.forEach { kind ->
+        Kind.entries.filterNot { template && it == Kind.TRANSFER }.forEach { kind ->
             val active = kind == selected
             val enabled = kind != Kind.TRANSFER || allowTransfer
             val fill by animateColorAsState(
@@ -500,6 +512,7 @@ private fun AmountPad(
     unit: MoneyUnit,
     rowHeight: Dp,
     valid: Boolean,
+    template: Boolean,
     onEdit: (String) -> Unit,
     onSave: () -> Unit,
 ) {
@@ -541,7 +554,8 @@ private fun AmountPad(
         Spacer(Modifier.height(6.dp))
         Button(onClick = onSave, enabled = valid && amount > 0, shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-            Text(if (amount > 0) stringResource(R.string.add_save_amount, money(amount, unit))
+            Text(if (template) stringResource(R.string.rec_continue)
+                else if (amount > 0) stringResource(R.string.add_save_amount, money(amount, unit))
                 else stringResource(R.string.add_save), fontWeight = FontWeight.Bold)
         }
     }

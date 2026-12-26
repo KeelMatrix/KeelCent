@@ -46,6 +46,20 @@ class EntryHistoryTest {
     }
 
     @Test
+    fun changingAnEstimateToASameAmountSettlementPreservesAttribution() {
+        val estimated = row + ("quotes" to "USD:2:750:1.2:F:2024-10-04")
+        val settled = row + ("quotes" to "USD:2:750:")
+        for (locale in listOf(Locale.US, Locale.forLanguageTag("ru"))) {
+            val change = summary(estimated, settled, locale).changes.single()
+            assertEquals(R.string.jh_quotes, change.title)
+            assertTrue(change.before!!.contains("Frankfurter"))
+            assertTrue(change.before.contains("2024"))
+            assertFalse(change.after.contains("Frankfurter"))
+            assertTrue(change.after.contains(if (locale == Locale.US) "settlement" else "Фактическая"))
+        }
+    }
+
+    @Test
     fun changingPrecisionAndRemovingFieldsKeepsBeforeValues() {
         val edited = summary(row, row + mapOf(
             "currency" to "KWD", "scale" to 3L, "note" to "", "quotes" to "",

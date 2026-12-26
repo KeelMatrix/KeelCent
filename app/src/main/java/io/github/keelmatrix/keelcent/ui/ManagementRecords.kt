@@ -103,7 +103,7 @@ internal fun DeletedProfiles(model: KeelViewModel) {
 
 @Composable
 internal fun accountSummary(profile: Profile, account: Account): String {
-    val value = money(profile.accountBalance(account.id), account.unit)
+    val value = (if (profile.estimated(account.id)) "≈ " else "") + money(profile.accountBalance(account.id), account.unit)
     return if (profile.pending(account.id) == 0) value
         else stringResource(R.string.fx_partial, value)
 }
@@ -114,7 +114,7 @@ internal fun ManageAccounts(model: KeelViewModel) {
     val canEdit = Right.ACCOUNTS in profile.rights
     var editing by rememberSaveable(canEdit) { mutableStateOf<String?>(null) }
     for ((unit, amount) in profile.balances) {
-        Text(money(amount, unit), style = MaterialTheme.typography.headlineMedium,
+        Text((if (profile.estimated(unit)) "≈ " else "") + money(amount, unit), style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.secondary)
         if (profile.pending(unit) > 0) ManagementHint(stringResource(R.string.fx_incomplete_balance))
     }

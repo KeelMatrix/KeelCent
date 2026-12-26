@@ -55,4 +55,5 @@
     <string name="cl_difference">Отличие %1$d из %2$d</string>
     <string name="cl_absent">В этой версии записи нет</string>
     <string name="cl_signed_in">Вы вошли в аккаунт Google</string>
+    <string name="cl_committed_slot">Другая сторона уже провела или пропустила эту операцию. Сохраните результат синхронизации. При необходимости внесите отдельное исправление.</string>
 </resources>

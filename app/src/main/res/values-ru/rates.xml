@@ -1,0 +1,17 @@
+<resources>
+    <string name="rate_title">Курсы валют</string>
+    <string name="rate_intro">Frankfurter публикует справочные курсы на каждый день. Можно использовать оценку или указать фактическую сумму. Обновление курсов не меняет сохранённые операции.</string>
+    <string name="rate_automatic">Автообновление</string>
+    <string name="rate_manual_only">Вручную</string>
+    <string name="rate_frequency">Каждые %1$d ч</string>
+    <string name="rate_refresh">Обновить курсы</string>
+    <string name="rate_snapshot">Frankfurter · %1$s\nЗагружено %2$s</string>
+    <string name="rate_missing">Нет сохранённых курсов на эту дату. Обновите их при подключении к сети, укажите сумму вручную или оставьте поле пустым.</string>
+    <string name="rate_cached">Не удалось обновить курсы. Показаны сохранённые данные.</string>
+    <string name="rate_no_pair">Для %1$s нет подходящей оценки на выбранную дату или за семь предыдущих дней.</string>
+    <string name="rate_apply">Использовать оценку ≈ %1$s\nFrankfurter · %2$s</string>
+    <string name="rate_saved_estimate">Оценка · Frankfurter · %1$s</string>
+    <string name="rate_entered">Курс указан вручную</string>
+    <string name="rate_settlement">Фактическая сумма</string>
+    <string name="rate_privacy">KeelCent запрашивает общедоступные таблицы за целые недели. Суммы, выбранные валюты и личные данные не передаются. Если курс отсутствует, предлагается ближайший предшествующий курс за последние семь дней с указанием даты.</string>
+</resources>

@@ -5,7 +5,6 @@
     <string name="fx_missing_in">Нет суммы в %1$s</string>
     <string name="fx_remove_conversion">Убрать фильтр пересчёта</string>
     <string name="fx_budget_unit">Валюта лимита</string>
-    <string name="fx_budget_pending">Итоги бюджета неполные. Расходы без пересчёта — %1$d.</string>
     <string name="fx_chart_currency">Валюта графиков</string>
     <string name="fx_no_priced">Нет расходов с известной суммой в этой валюте.</string>
     <string name="fx_no_comparison">Для сравнения завершите пересчёт за оба месяца.</string>

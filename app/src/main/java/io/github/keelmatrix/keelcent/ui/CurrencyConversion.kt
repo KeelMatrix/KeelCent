@@ -19,11 +19,13 @@ import androidx.compose.ui.unit.dp
 import io.github.keelmatrix.keelcent.R
 import io.github.keelmatrix.keelcent.data.*
 import java.io.Serializable
+import java.time.LocalDate
 
 /** One conversion can serve several roles. Each distinct currency needs its own explicit amount. */
 internal fun conversionTargets(
     unit: MoneyUnit, kind: Kind, source: MoneyUnit?, destination: MoneyUnit?,
-    reporting: MoneyUnit, budget: MoneyUnit?, historical: Set<MoneyUnit>
+    reporting: MoneyUnit, budget: MoneyUnit?, historical: Set<MoneyUnit>,
+    budgetTargets: Set<MoneyUnit> = emptySet()
 ): Map<MoneyUnit, List<Int>> {
     val roles = linkedMapOf<MoneyUnit, MutableList<Int>>()
     fun add(target: MoneyUnit?, title: Int) {
@@ -35,7 +37,10 @@ internal fun conversionTargets(
     } else {
         add(source, R.string.add_account)
         add(reporting, R.string.fx_reporting)
-        if (kind == Kind.EXPENSE) add(budget, R.string.fx_budget)
+        if (kind == Kind.EXPENSE) {
+            add(budget, R.string.fx_budget)
+            budgetTargets.filter { it != budget }.forEach { add(it, R.string.fx_budget) }
+        }
     }
     for (target in historical) if (target !in roles) add(target, R.string.fx_historical)
     return roles
@@ -44,14 +49,17 @@ internal fun conversionTargets(
 internal fun Entry.targets(profile: Profile) = conversionTargets(
     unit, kind, profile.accounts.first { it.id == accountId }.unit,
     profile.accounts.find { it.id == toAccountId }?.unit, profile.unit,
-    profile.budgetUnits[profile.root(category)], quotes.keys
+    null, quotes.keys, if (kind == Kind.EXPENSE) profile.budgetTargets(category, date) else emptySet()
 )
 
-internal data class QuoteInput(val text: String = "", val byRate: Boolean = false) : Serializable {
+internal data class QuoteInput(
+    val text: String = "", val byRate: Boolean = false, val effectiveDate: LocalDate? = null
+) : Serializable {
     fun resolve(amount: Long, original: MoneyUnit, target: MoneyUnit): Quote? {
         if (amount <= 0 || target == original) return null
-        return if (byRate) Quote.fromRate(amount, original, target, text)
-        else target.parse(text)?.takeIf { it > 0 }?.let { Quote(it) }
+        if (!byRate) return target.parse(text)?.takeIf { it > 0 }?.let { Quote(it) }
+        val quote = Quote.fromRate(amount, original, target, text) ?: return null
+        return if (effectiveDate == null) quote else quote.copy(source = Quote.FRANKFURTER, effectiveDate = effectiveDate)
     }
 }
 
@@ -65,12 +73,17 @@ internal data class ConversionDraft(
             if (initial == null || initial.quotes.isEmpty()) return ConversionDraft()
             if (duplicate) return ConversionDraft(cleared = true)
             return ConversionDraft(initial.quotes.mapValues { (unit, quote) ->
-                QuoteInput(quote.rate ?: unit.decimal(quote.amount), quote.rate != null)
+                QuoteInput(quote.rate ?: unit.decimal(quote.amount), quote.rate != null, quote.effectiveDate)
             })
         }
     }
 
     fun reset(): ConversionDraft = ConversionDraft(cleared = cleared || inputs.isNotEmpty())
+
+    fun withoutEstimates(): ConversionDraft {
+        val keep = inputs.filterValues { it.effectiveDate == null }
+        return ConversionDraft(keep, cleared || inputs.size != keep.size)
+    }
 
     fun quotes(amount: Long, unit: MoneyUnit): Map<MoneyUnit, Quote> = inputs.mapValues { (target, input) ->
         requireNotNull(input.resolve(amount, unit, target))
@@ -79,15 +92,22 @@ internal data class ConversionDraft(
 
 @Composable
 internal fun ConversionButton(
-    amount: Long, unit: MoneyUnit, targets: Set<MoneyUnit>, draft: ConversionDraft, onClick: () -> Unit
+    amount: Long, unit: MoneyUnit, targets: Set<MoneyUnit>, draft: ConversionDraft,
+    lookup: RateLookup?, onClick: () -> Unit
 ) {
     val locale = appLocale()
     val missing = targets.filterNot { it in draft.inputs }
     val label = when {
         amount <= 0 -> stringResource(R.string.fx_enter_amount)
-        missing.isNotEmpty() -> stringResource(R.string.fx_needed, missing.joinToString { it.name })
+        missing.isNotEmpty() && lookup?.rates == null ->
+            stringResource(R.string.fx_needed, missing.joinToString { it.name })
+        missing.isNotEmpty() -> missing.joinToString("   ") { target ->
+            val suggestion = lookup?.rates?.quote(amount, unit, target)
+            if (suggestion != null) "≈ " + formatMoney(suggestion.amount, target, locale)
+            else target.name + " …"
+        }
         else -> draft.quotes(amount, unit).entries.joinToString("   ") { (target, quote) ->
-            formatMoney(quote.amount, target, locale)
+            (if (quote.estimated) "≈ " else "") + formatMoney(quote.amount, target, locale)
         }
     }
     Surface(
@@ -111,7 +131,7 @@ internal fun ConversionButton(
 @Composable
 internal fun ConversionDialog(
     amount: Long, unit: MoneyUnit, targets: Map<MoneyUnit, List<Int>>, initial: ConversionDraft,
-    saving: Boolean, dismiss: () -> Unit, accept: (ConversionDraft) -> Unit
+    saving: Boolean, dismiss: () -> Unit, lookup: RateLookup?, template: Boolean, accept: (ConversionDraft) -> Unit
 ) {
     var draft by rememberSaveable { mutableStateOf(initial) }
     val unresolved = targets.keys.any { draft.inputs[it]?.text.isNullOrBlank() }
@@ -125,11 +145,13 @@ internal fun ConversionDialog(
             Column(Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(stringResource(R.string.fx_explain), style = MaterialTheme.typography.bodyMedium)
+                if (lookup != null) ReferenceStatus(lookup)
                 for ((target, roles) in targets) {
                     val input = draft.inputs[target] ?: QuoteInput()
                     val labels = roles.map { stringResource(it) }.joinToString(" · ")
                     key(target) {
-                        QuoteField(amount, unit, target, labels, input) {
+                        val suggestion = lookup?.rates?.quote(amount, unit, target)
+                        QuoteField(amount, unit, target, labels, input, suggestion, lookup) {
                             draft = ConversionDraft(draft.inputs + (target to it))
                         }
                     }
@@ -144,6 +166,7 @@ internal fun ConversionDialog(
             }) {
                 Text(stringResource(when {
                     !saving -> R.string.add_done
+                    template -> R.string.rec_continue
                     unresolved -> R.string.fx_save_pending
                     else -> R.string.save
                 }))
@@ -156,7 +179,7 @@ internal fun ConversionDialog(
 @Composable
 private fun QuoteField(
     amount: Long, unit: MoneyUnit, target: MoneyUnit, label: String,
-    input: QuoteInput, update: (QuoteInput) -> Unit
+    input: QuoteInput, suggestion: Quote?, lookup: RateLookup?, update: (QuoteInput) -> Unit
 ) {
     val quote = input.resolve(amount, unit, target)
     val error = input.text.isNotBlank() && quote == null
@@ -167,7 +190,9 @@ private fun QuoteField(
         }
     }
     OutlinedTextField(
-        value = input.text, onValueChange = { if (it.length <= 50) update(input.copy(text = it)) },
+        value = input.text, onValueChange = {
+            if (it.length <= 50) update(input.copy(text = it, effectiveDate = null))
+        },
         singleLine = true, isError = error, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         label = { Text(if (input.byRate) stringResource(R.string.fx_per_unit, unit.name)
@@ -179,4 +204,27 @@ private fun QuoteField(
             else -> null
         }
     )
+    if (quote != null) {
+        Text(quote.originLabel(), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else if (input.text.isBlank() && lookup != null) {
+        if (suggestion?.effectiveDate != null) {
+            OutlinedButton(onClick = {
+                update(QuoteInput(requireNotNull(suggestion.rate), true, suggestion.effectiveDate))
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.rate_apply, money(suggestion.amount, target),
+                    displayDate(suggestion.effectiveDate)))
+            }
+        } else if (!lookup.loading && lookup.rates?.latest != null) {
+            Text(stringResource(R.string.rate_no_pair, target.name), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+internal fun Quote.originLabel() = when {
+    effectiveDate != null -> stringResource(R.string.rate_saved_estimate, displayDate(effectiveDate))
+    rate != null -> stringResource(R.string.rate_entered)
+    else -> stringResource(R.string.rate_settlement)
 }

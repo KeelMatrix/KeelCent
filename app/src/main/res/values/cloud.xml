@@ -55,4 +55,5 @@
     <string name="cl_difference">Difference %1$d of %2$d</string>
     <string name="cl_absent">No record in this version</string>
     <string name="cl_signed_in">Signed in with Google</string>
+    <string name="cl_committed_slot">Another device already posted or skipped this occurrence. Keep that result and record any correction separately.</string>
 </resources>

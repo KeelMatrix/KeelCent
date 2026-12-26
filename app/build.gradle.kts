@@ -20,8 +20,8 @@ android {
         minSdk = 29
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = 6
+        versionName = "0.5.0"
         buildConfigField("boolean", "CLOUD_CONFIGURED", configured.toString())
         if (!configured) resValue("string", "default_web_client_id", "")
     }

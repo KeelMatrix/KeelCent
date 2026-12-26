@@ -159,7 +159,7 @@ private fun CategoryEditor(model: KeelViewModel, original: Category?, close: () 
                     when {
                         parentId == null && parents.size <= 1 ->
                             ManagementHint(stringResource(R.string.mg_last_category))
-                        profile.budgets.getOrDefault(original, 0L) > 0L ->
+                        profile.blocksBudgetArchive(original, model.today) ->
                             ManagementHint(stringResource(R.string.mg_budget_protect))
                         else -> {
                             val warning = stringResource(R.string.mg_archive_category) +

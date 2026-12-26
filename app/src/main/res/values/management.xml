@@ -51,7 +51,7 @@
     <string name="mg_favorite_remove">Remove %1$s from favourites</string>
     <string name="mg_last_category">Keep at least one main category of each type active.</string>
     <string name="mg_parent_archived">Restore the parent category first.</string>
-    <string name="mg_budget_protect">Remove the monthly limit under Monthly budgets before archiving.</string>
+    <string name="mg_budget_protect">End active and future limits in Budgets before archiving.</string>
     <string name="mg_archive_children">Subcategories will also be unavailable for new transactions.</string>
     <string name="mg_first_subtitle">Use a profile to track your accounts and spending. No sign-in required.</string>
     <string name="mg_manage_categories">Tap to edit a category. Star your favourites to show them on the keypad.</string>

@@ -63,6 +63,9 @@ interface JournalDao {
     @Query("SELECT entryId FROM journal WHERE profileId=:id AND actor=:uid AND beforeJson IS NULL AND generation>=0")
     suspend fun own(id: String, uid: String): List<String>
 
+    @Query("SELECT * FROM journal WHERE profileId=:id AND seq IN (:ids) AND generation=0")
+    suspend fun attempted(id: String, ids: List<Long>): List<LedgerEvent>
+
     @Query("DELETE FROM journal WHERE profileId=:id AND seq IN (:ids) AND generation=0")
     suspend fun acknowledge(id: String, ids: List<Long>)
 

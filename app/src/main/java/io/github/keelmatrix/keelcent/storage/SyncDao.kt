@@ -32,13 +32,54 @@ data class Binding(
 
 data class Checkpoint(@Embedded val binding: Binding, val revision: Long)
 
+// Two full fingerprint sets can each exceed Android's cursor window. Most observers
+// only need the durable progress, identity and authorization fields, never the payload.
+private const val PROGRESS = """b.profileId,b.uid,b.linked,b.generation,b.acknowledged,'' AS stamps,
+    b.pendingToken,b.attempted,'' AS attemptedStamps,b.successAt,b.conflictAt,b.sharedOwner,b.rights,
+    b.payerId,b.blocked,b.attemptedEvents,b.historyCursor,b.grantVersion"""
+
+data class StampPage(val baseline: String, val attempt: String)
+
 @Dao
 interface SyncDao {
-    @Query("SELECT b.*, p.revision FROM bindings b JOIN profiles p ON p.id=b.profileId WHERE uid=:uid AND linked=1")
+    @Query("SELECT " + PROGRESS + ", p.revision FROM bindings b JOIN profiles p ON p.id=b.profileId WHERE uid=:uid AND linked=1")
     fun observe(uid: String): Flow<List<Checkpoint>>
 
-    @Query("SELECT * FROM bindings WHERE profileId=:id")
-    suspend fun binding(id: String): Binding?
+    // Read-only projection. Never upsert a metadata projection as a full binding.
+    @Query("SELECT " + PROGRESS + " FROM bindings b WHERE profileId=:id")
+    suspend fun metadata(id: String): Binding?
+
+    @Query("SELECT " + PROGRESS + " FROM bindings b WHERE uid=:uid AND linked=1 AND sharedOwner IS NOT NULL")
+    suspend fun shared(uid: String): List<Binding>
+
+    @Query("""SELECT substr(stamps,:start,:size) AS baseline, substr(attemptedStamps,:start,:size) AS attempt
+        FROM bindings WHERE profileId=:id""")
+    suspend fun page(id: String, start: Int, size: Int): StampPage
+
+    @Transaction
+    suspend fun binding(id: String): Binding? {
+        val header = metadata(id) ?: return null
+        val baseline = StringBuilder()
+        val attempt = StringBuilder()
+        val size = 128 * 1024
+        do {
+            val block = page(id, maxOf(baseline.length, attempt.length) + 1, size)
+            baseline.append(block.baseline)
+            attempt.append(block.attempt)
+        } while (block.baseline.length == size || block.attempt.length == size)
+        return header.copy(stamps = baseline.toString(), attemptedStamps = attempt.toString())
+    }
+
+    @Query("""UPDATE bindings SET pendingToken=:token, attempted=:revision,
+        attemptedStamps=:delta, attemptedEvents=:events WHERE profileId=:id""")
+    suspend fun beginAttempt(id: String, token: String, revision: Long, delta: String, events: String)
+
+    // Append small intermediate batches in SQLite. Compact once after the final receipt.
+    @Query("""UPDATE bindings SET generation=:generation, acknowledged=attempted,
+        stamps=coalesce(:compact,stamps || char(10) || substr(attemptedStamps,2)),
+        pendingToken=NULL, attempted=0, attemptedStamps='', attemptedEvents=NULL,
+        historyCursor=:generation, conflictAt=NULL, successAt=:time WHERE profileId=:id""")
+    suspend fun commitAttempt(id: String, generation: Long, compact: String?, time: Long)
 
     @Upsert suspend fun put(row: Binding)
 

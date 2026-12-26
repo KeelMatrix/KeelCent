@@ -257,6 +257,53 @@ class LedgerStoreTest {
     }
 
     @Test
+    fun journalAcknowledgementRefreshesCreatorWithoutFinancialRevision() = runBlocking(Dispatchers.IO) {
+        val signed = LedgerStore(db, "owner", "Owner")
+        val id = signed.create("Original", MoneyUnit.USD, "Cash", 0)
+        val p = signed.profiles.first().single()
+        db.sync().put(Binding(id, "owner", linked = true))
+        signed.change(p, Change.Save(p.expense()))
+        val event = db.journal().pending(id).single()
+        val ready = CompletableDeferred<Unit>()
+        val snapshots = async { signed.profiles.onEach { ready.complete(Unit) }.take(2).toList() }
+        withTimeout(10_000) { ready.await() }
+        db.withTransaction {
+            db.journal().acknowledge(id, listOf(event.seq))
+            db.journal().add(event.copy(seq = 0, label = "Verified label", generation = 1))
+            db.sync().put(Binding(id, "owner", linked = true, generation = 1, historyCursor = 1))
+        }
+        val (before, after) = withTimeout(10_000) { snapshots.await() }.map { it.single() }
+        assertEquals(before.revision, after.revision)
+        assertEquals(before.entries, after.entries)
+        assertEquals("Owner", before.creatorLabels["owner"])
+        assertEquals("Verified label", after.creatorLabels["owner"])
+        val byLabel = HistoryFilter(search = "verified")
+        assertTrue(byLabel.entries(before).isEmpty())
+        assertEquals(after.entries, byLabel.entries(after))
+    }
+
+    @Test
+    fun membershipWithoutViewNeverEntersTheVisibleLedger() = runBlocking(Dispatchers.IO) {
+        val recipient = LedgerStore(db, "guest")
+        val id = recipient.create("Shared", MoneyUnit.USD, "Wallet", 100)
+        val link = Binding(id, "guest", linked = true, sharedOwner = "owner", rights = "VIEW")
+        db.sync().put(link)
+        val ready = CompletableDeferred<Unit>()
+        val snapshots = async { recipient.profiles.onEach { ready.complete(Unit) }.take(2).toList() }
+        withTimeout(10_000) { ready.await() }
+        db.sync().put(link.copy(rights = "EXPORT,CREATE"))
+        val (before, after) = withTimeout(10_000) { snapshots.await() }
+        assertEquals(id, before.single().id)
+        assertTrue(after.isEmpty())
+        db.sync().put(link.copy(linked = false, rights = "VIEW,CREATE"))
+        assertTrue(recipient.profiles.first().isEmpty())
+        val cached = before.single()
+        val denied = runCatching { recipient.change(cached, Change.Save(cached.expense())) }
+        assertTrue(denied.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(db.ledger().entries(id).isEmpty())
+    }
+
+    @Test
     fun staleWriterRejectedAndObserverUpdated() = runBlocking(Dispatchers.IO) {
         val p = read(store.create("Original", MoneyUnit.USD, "Cash", 0))
         val ready = CompletableDeferred<Unit>()

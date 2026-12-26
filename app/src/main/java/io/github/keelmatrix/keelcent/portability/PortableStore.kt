@@ -47,11 +47,11 @@ internal class PortableStore(
     }
 
     suspend fun status(): FileState = db.withTransaction {
-        state(db.sync().profile(id), db.sync().binding(id))
+        state(db.sync().profile(id), db.sync().metadata(id))
     }
 
     private suspend fun authorizeLocal(): Binding? {
-        val link = db.sync().binding(id)
+        val link = db.sync().metadata(id)
         val status = state(db.sync().profile(id), link)
         if (status == FileState.DENIED || status == FileState.STALE || status == FileState.CONFLICT ||
             (member && status != FileState.SYNCED)) throw FileBlocked(status)

@@ -24,6 +24,9 @@ class MigrationTest {
         for (unit in listOf(MoneyUnit.JPY, MoneyUnit.KZT, MoneyUnit.KWD)) migrate(2, unit)
     }
 
+    @Test
+    fun migrateVersionThreeWithHistoricalConversion() = migrate(3, MoneyUnit.USD)
+
     private fun migrate(version: Int, unit: MoneyUnit) = runBlocking(Dispatchers.IO) {
         val context: Context = RuntimeEnvironment.getApplication()
         val file = "migrate.db"
@@ -43,15 +46,20 @@ class MigrationTest {
                 val meta = "1, 'me', 1, 'me', 1, NULL"
                 sql.execSQL("INSERT INTO identities VALUES ('me',NULL,$meta)")
                 sql.execSQL("INSERT INTO local_actor VALUES (1,'me')")
-                sql.execSQL("INSERT INTO profiles VALUES ('p','Travel','${unit.name}','me',$meta)")
+                val scale = if (version >= 3) "${unit.scale}," else ""
+                val quote = if (version >= 3) "${unit.scale},''," else ""
+                sql.execSQL("INSERT INTO profiles VALUES ('p','Travel','${unit.name}','me',${scale}$meta)")
                 sql.execSQL("INSERT INTO members VALUES ('m','p','Me','Я','me',NULL,$meta)")
-                sql.execSQL("INSERT INTO accounts VALUES ('a','p','Cash',1000,'${unit.name}',NULL,$meta)")
+                sql.execSQL("INSERT INTO accounts VALUES ('a','p','Cash',1000,'${unit.name}',NULL,${scale}$meta)")
                 sql.execSQL("INSERT INTO categories VALUES ('c','p','Cafe','Кафе','EXPENSE',NULL,'DINING','DINING',NULL,$meta)")
                 sql.execSQL("INSERT INTO categories VALUES ('i','p','Pay','Доход','INCOME',NULL,'SALARY','SALARY',NULL,$meta)")
-                sql.execSQL("INSERT INTO entries VALUES ('e','p','EXPENSE',125,'${unit.name}','c','a',NULL,'m',20000,0,'UTC','Tea',$meta)")
-                sql.execSQL("INSERT INTO entries VALUES ('d','p','INCOME',999,'${unit.name}','i','a',NULL,'m',19999,1,'UTC','Deleted',1,'me',2,'me',2,2)")
-                sql.execSQL("INSERT INTO budgets VALUES ('b','p','c',750,'${unit.name}',$meta)")
+                sql.execSQL("INSERT INTO entries VALUES ('e','p','EXPENSE',125,'${unit.name}','c','a',NULL,'m',20000,0,'UTC','Tea',${quote}$meta)")
+                sql.execSQL("INSERT INTO entries VALUES ('d','p','INCOME',999,'${unit.name}','i','a',NULL,'m',19999,1,'UTC','Deleted',${quote}1,'me',2,'me',2,2)")
+                sql.execSQL("INSERT INTO budgets VALUES ('b','p','c',750,'${unit.name}',${scale}$meta)")
                 sql.execSQL("INSERT INTO favorites VALUES ('f','p','c',0,$meta)")
+                if (version == 3) {
+                    sql.execSQL("UPDATE entries SET currency='JPY',scale=0,quotes='USD:2:125:0.01' WHERE id='e'")
+                }
                 sql.version = version
             }
             val db = KeelDatabase.open(context, file)
@@ -59,7 +67,13 @@ class MigrationTest {
                 val profile = LedgerStore(db).profiles.first().single()
                 assertEquals(unit, profile.unit)
                 assertEquals(unit, profile.accounts.single().unit)
-                assertEquals(unit, profile.entries.single().unit)
+                assertEquals(if (version == 3) MoneyUnit.JPY else unit, profile.entries.single().unit)
+                if (version == 3) {
+                    assertEquals(125L, profile.entries.single().amount)
+                    assertEquals("USD:2:125:0.01", db.ledger().read(requireNotNull(db.sync().profile("p")))
+                        .entries.single { it.id == "e" }.quotes)
+                }
+                assertEquals(null, db.sync().binding("p"))
                 assertEquals(unit, profile.trash.single().unit)
                 assertEquals(2L, profile.trash.single().revision)
                 assertEquals(999L, profile.trash.single().amount)
@@ -68,7 +82,7 @@ class MigrationTest {
                 assertEquals(mapOf(unit to 875L), profile.balances)
                 assertEquals("Tea", profile.entries.single().note.en)
                 assertEquals(profile.members.single().id, profile.entries.single().memberId)
-                assertEquals(3, db.openHelper.readableDatabase.version)
+                assertEquals(4, db.openHelper.readableDatabase.version)
             } finally {
                 db.close()
             }

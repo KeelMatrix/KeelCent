@@ -1,0 +1,28 @@
+package io.github.keelmatrix.keelcent.cloud
+
+import io.github.keelmatrix.keelcent.data.Profile
+import kotlinx.coroutines.flow.Flow
+
+typealias Fields = Map<String, Any?>
+typealias Records = Map<String, Fields>
+
+data class Head(val generation: Long, val operation: String, val count: Int)
+
+interface Remote {
+    fun watch(): Flow<Map<String, Head>>
+    suspend fun heads(): Map<String, Head>
+    suspend fun admin(): Boolean
+    suspend fun rows(id: String, head: Head, since: Long): Records
+    suspend fun push(id: String, base: Long, operation: String, count: Int, changes: Records): Head
+}
+
+data class Conflict(val profileId: String, val local: Profile, val remote: Profile, val generation: Long)
+
+data class CloudStatus(
+    val email: String? = null, val admin: Boolean = false, val enabled: Boolean = true,
+    val syncing: Boolean = false, val paused: Boolean = false, val failed: Boolean = false,
+    val lastSuccess: Long? = null, val linked: Set<String> = emptySet(), val pending: Int = 0,
+    val conflicts: List<Conflict> = emptyList(), val loginFailed: Boolean = false,
+    val signingIn: Boolean = false, val offline: Boolean = false, val noAccount: Boolean = false,
+    val storedConflicts: Int = 0
+)

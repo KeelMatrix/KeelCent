@@ -34,7 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 fun Home(
     profile: Profile, today: LocalDate, masked: Boolean, onMask: () -> Unit,
     onPanel: (Panel) -> Unit, onEntry: (Entry) -> Unit, onHistory: () -> Unit,
-    onFilter: (HistoryFilter) -> Unit
+    onFilter: (HistoryFilter) -> Unit, cloudAction: @Composable () -> Unit = {}
 ) {
     val month = YearMonth.from(today)
     val summary = remember(profile, month) { profile.monthSummary(month) }
@@ -58,6 +58,7 @@ fun Home(
                         fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Icon(Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                cloudAction()
                 Row(Modifier.heightIn(min = 48.dp).clip(CircleShape)
                     .clickable(onClickLabel = stringResource(R.string.members)) { onPanel(Panel.PAYERS) },
                     horizontalArrangement = Arrangement.spacedBy((-7).dp), verticalAlignment = Alignment.CenterVertically) {

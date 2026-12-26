@@ -49,10 +49,16 @@ private val Language.title get() = when (this) {
 }
 
 @Composable
-fun Settings(profile: Profile, preferences: UiPreferences, open: (Panel) -> Unit) {
+fun Settings(
+    profile: Profile,
+    preferences: UiPreferences,
+    cloud: @Composable () -> Unit = {},
+    open: (Panel) -> Unit
+) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Text(stringResource(R.string.settings), style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.padding(vertical = 15.dp))
+        cloud()
         Section(R.string.profile) {
             Setting(Panel.PROFILES, Icons.Rounded.Groups, profile.name.localized(), open)
             Setting(Panel.ACCOUNTS, Icons.Rounded.AccountBalanceWallet, profile.activeAccounts.size.toString(), open)

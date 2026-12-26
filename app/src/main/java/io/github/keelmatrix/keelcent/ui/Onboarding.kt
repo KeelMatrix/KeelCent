@@ -38,12 +38,12 @@ fun Onboarding(model: KeelViewModel, content: @Composable () -> Unit = {}) {
                     Icon(Icons.Rounded.Contrast, stringResource(R.string.appearance))
                 }
             }
-            Spacer(Modifier.height(26.dp))
+            content()
+            Spacer(Modifier.height(20.dp))
             Text(stringResource(R.string.mg_welcome), style = MaterialTheme.typography.headlineMedium)
             ManagementHint(stringResource(R.string.mg_first_subtitle), Modifier.padding(top = 6.dp, bottom = 18.dp))
             ProfileForm(model) {}
             DeletedProfiles(model)
-            content()
         }
     }
     panel?.let { current ->

@@ -1,4 +1,6 @@
 <resources>
+    <string name="mg_stale_title">Запись изменилась</string>
+    <string name="mg_stale_body">Во время редактирования запись изменили или удалили. Черновик не сохранён. Закройте окно и проверьте актуальную версию перед повторной попыткой.</string>
     <string name="mg_currency">Валюта</string>
     <string name="mg_account_name">Название счёта</string>
     <string name="mg_profile_name">Название профиля</string>

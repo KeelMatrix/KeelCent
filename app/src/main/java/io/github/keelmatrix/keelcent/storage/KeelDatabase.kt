@@ -7,18 +7,19 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [IdentityRow::class, ActorRow::class, ProfileRow::class, MemberRow::class,
-        AccountRow::class, CategoryRow::class, EntryRow::class, BudgetRow::class, FavoriteRow::class],
-    version = 3, exportSchema = true
+        AccountRow::class, CategoryRow::class, EntryRow::class, BudgetRow::class, FavoriteRow::class, Binding::class],
+    version = 4, exportSchema = true
 )
 abstract class KeelDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
+    abstract fun sync(): SyncDao
 
     companion object {
         @Volatile private var instance: KeelDatabase? = null
 
         fun open(context: Context, name: String): KeelDatabase =
             Room.databaseBuilder(context.applicationContext, KeelDatabase::class.java, name)
-                .addMigrations(chronologyIndex, multiCurrency)
+                .addMigrations(chronologyIndex, multiCurrency, syncMigration)
                 .build()
 
         private val chronologyIndex = object : Migration(1, 2) {
@@ -50,6 +51,10 @@ interface LedgerDao {
     @Query("SELECT identityId FROM local_actor WHERE slot = 1")
     suspend fun actor(): String?
 
+    @Query("SELECT id FROM identities WHERE authUid=:uid")
+    suspend fun authenticated(uid: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun ensureIdentity(row: IdentityRow)
     @Insert suspend fun insertIdentity(value: IdentityRow)
     @Insert suspend fun insertActor(value: ActorRow)
 

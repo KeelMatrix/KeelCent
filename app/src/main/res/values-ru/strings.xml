@@ -32,7 +32,7 @@
     <string name="note">Заметка</string>
     <string name="category">Категория</string>
     <string name="account">Счёт</string>
-    <string name="destination">На счёт</string>
+
     <string name="profile">Финансовый профиль</string>
     <string name="empty">Операций пока нет</string>
     <string name="saved">Операция добавлена</string>
@@ -52,7 +52,7 @@
     <string name="lang_en">Английский</string>
     <string name="lang_ru">Русский</string>
     <string name="future">В планах</string>
-    <string name="planned">Вход, приглашения участников и облачная синхронизация</string>
+    <string name="planned">Приглашения участников, права доступа и история изменений</string>
     <string name="edit_profile">Переименовать профиль</string>
     <string name="new_profile">Создать профиль</string>
     <string name="new_account">Добавить счёт</string>

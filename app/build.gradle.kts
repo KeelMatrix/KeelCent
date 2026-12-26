@@ -7,16 +7,23 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val configured = listOf("debug", "debug2").all { file("src/$it/google-services.json").isFile }
+if (configured) apply(plugin = "com.google.gms.google-services")
+
 android {
     namespace = "io.github.keelmatrix.keelcent"
     compileSdk = 37
+    testBuildType = providers.gradleProperty("deviceVariant").getOrElse("debug")
 
     defaultConfig {
         applicationId = "io.github.keelmatrix.keelcent"
         minSdk = 29
         targetSdk = 37
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 4
         versionName = "0.3.0"
+        buildConfigField("boolean", "CLOUD_CONFIGURED", configured.toString())
+        if (!configured) resValue("string", "default_web_client_id", "")
     }
 
     buildTypes {
@@ -42,6 +49,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
     bundle { language { enableSplit = false } }
     compileOptions {
@@ -59,6 +67,14 @@ androidComponents {
 room { schemaDirectory("$projectDir/schemas") }
 
 dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-firestore")
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.2.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+    implementation("androidx.work:work-runtime:2.11.2")
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.room:room-ktx:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
@@ -75,4 +91,6 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }

@@ -1,6 +1,9 @@
 package io.github.keelmatrix.keelcent
 
 import android.app.Application
+import android.app.Activity
+import io.github.keelmatrix.keelcent.cloud.*
+import kotlinx.coroutines.Job
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.*
@@ -33,11 +36,13 @@ data class UiPreferences(
 
 class KeelViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.interfacePreferences
-    private val repository: LedgerRepository = LedgerStore(KeelDatabase.instance(application))
-    private val retry = MutableStateFlow(0)
-    private val snapshots = retry.transform {
-        emitAll(repository.profiles.map { Result.success(it) }.catch { emit(Result.failure(it)) })
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    private val db = KeelDatabase.instance(application)
+    private lateinit var repository: LedgerStore
+    val deviceProfiles = LedgerStore(db).profiles
+    private var observation: Job? = null
+    private var sessionUid: String? = null
+    var sessionKey by mutableIntStateOf(0)
+        private set
 
     var today by mutableStateOf(LocalDate.now())
         private set
@@ -65,18 +70,45 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     var error by mutableStateOf(false)
         private set
 
-    init {
-        viewModelScope.launch {
-            snapshots.filterNotNull().collect { result ->
-                failed = result.isFailure
-                result.onSuccess { profiles = it }
+    private val session = CloudSession(application, db, viewModelScope, ::observe)
+    val cloud get() = session.status
+    fun signIn(activity: Activity) = session.login(activity)
+    fun signOut() = session.login(null)
+    fun pauseSync(paused: Boolean) = session.pause(paused)
+    fun manualSync() = session.manual()
+    fun claim(profile: Profile) = write {
+        val owner = sessionKey
+        repository.claim(profile)
+        if (owner == sessionKey) select(profile.id)
+    }
+    fun link(profile: Profile) = write { session.associate(profile) }
+    fun resolve(conflict: Conflict, keepLocal: Boolean) = write { session.resolve(conflict, keepLocal) }
+
+    private fun observe(uid: String?, force: Boolean = false) {
+        if (!force && observation != null && sessionUid == uid) return
+        observation?.cancel()
+        sessionUid = uid
+        sessionKey++
+        loading = true
+        failed = false
+        profiles = emptyList()
+        selected = prefs.getString(selectionKey(), null)
+        repository = LedgerStore(db, uid)
+        observation = viewModelScope.launch {
+            repository.profiles.catch {
+                failed = true
+                loading = false
+            }.collect {
+                profiles = it
                 loading = false
             }
         }
     }
 
+    private fun selectionKey() = sessionUid?.let { "profile-$it" } ?: "activeProfile"
+    override fun onCleared() { session.close() }
     fun dismissError() { error = false }
-    fun reload() { loading = true; retry.value++ }
+    fun reload() { observe(sessionUid, true) }
     fun refreshDate() { today = LocalDate.now() }
 
     fun prefer(next: UiPreferences) {
@@ -91,7 +123,7 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
 
     fun select(id: String) {
         selected = id
-        prefs.edit { putString("activeProfile", id) }
+        prefs.edit { putString(selectionKey(), id) }
     }
 
     private fun write(block: suspend () -> Unit) {
@@ -112,17 +144,18 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
 
     // Wait for the committed revision before accepting another edit from this UI.
     private fun change(change: Change, profile: Profile = active, done: () -> Unit = {}) = write {
+        val owner = sessionKey
         repository.change(profile, change)
-        snapshots.filterNotNull().first { result ->
-            result.getOrThrow().any { it.id == profile.id && it.revision > profile.revision }
-        }
-        done()
+        snapshotFlow { sessionKey != owner || failed || profiles.any { it.id == profile.id && it.revision > profile.revision } }
+            .first { it }
+        if (sessionKey == owner && !failed) done()
     }
 
     fun create(name: String, unit: MoneyUnit, account: String, opening: Long, accountUnit: MoneyUnit) = write {
+        val owner = sessionKey
         val id = repository.create(name, unit, account, opening, accountUnit)
-        select(id)
-        snapshots.filterNotNull().first { result -> result.getOrThrow().any { it.id == id } }
+        if (sessionKey == owner) select(id)
+        snapshotFlow { owner != sessionKey || failed || profiles.any { it.id == id } }.first { it }
     }
 
     fun deleteProfile(profile: Profile, deleted: Boolean) = change(Change.Delete(deleted), profile) {

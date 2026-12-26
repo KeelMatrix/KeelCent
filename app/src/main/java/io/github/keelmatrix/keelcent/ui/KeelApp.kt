@@ -57,7 +57,7 @@ fun KeelApp(model: KeelViewModel) {
                         Text(stringResource(R.string.open_error), Modifier.padding(20.dp))
                         Button(onClick = model::reload) { Text(stringResource(R.string.retry_load)) }
                     }
-                    else -> Onboarding(model)
+                    else -> Onboarding(model) { CloudPanel(model, hideEmail = true) }
                 }
             }
         }
@@ -152,11 +152,13 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                                         state.removeState("HISTORY-${profile.id}")
                                         navigate(Page.HISTORY)
                                     },
-                                    onFilter = { drill = it }
+                                    onFilter = { drill = it },
+                                    cloudAction = { CloudPanel(model, compact = true) }
                                 )
                                 Page.HISTORY -> History(profile, today, HistoryFilter(), { entryId = it.id }, null)
                                 Page.REPORTS -> Reports(profile, today) { drill = it }
-                                Page.SETTINGS -> Settings(profile, model.preferences) { panel = it }
+                                Page.SETTINGS -> Settings(profile, model.preferences,
+                                    cloud = { CloudPanel(model) }) { panel = it }
                             }
                         }
                     }

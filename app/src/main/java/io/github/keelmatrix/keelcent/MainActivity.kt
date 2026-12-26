@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(options.language) {
                 if (options.language != appliedLanguage) recreate()
             }
-            IndigoTheme(dark) { KeelApp(model) }
+            androidx.compose.runtime.key(model.sessionKey, model.cloud.email) { IndigoTheme(dark) { KeelApp(model) } }
         }
     }
 

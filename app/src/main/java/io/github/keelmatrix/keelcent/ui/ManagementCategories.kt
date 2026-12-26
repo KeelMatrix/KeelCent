@@ -68,6 +68,7 @@ internal fun ManageCategories(model: KeelViewModel) {
 
     editing?.let { id ->
         val item = profile.activeCategories.find { it.id == id }
+        if (id.isNotEmpty() && staleEditor(item) { editing = null }) return@let
         CategoryEditor(model, item) { editing = null }
     }
 }
@@ -105,6 +106,11 @@ private fun CategoryEditor(model: KeelViewModel, original: Category?, close: () 
     val parents = profile.activeCategories.filter { it.kind == kind && it.parentId == null }
     val labels = mutableMapOf("" to stringResource(R.string.mg_top_level))
     parents.forEach { labels[it.id] = it.label() }
+    // A remote archive can remove the chosen parent while a new child is being drafted.
+    if (parent !in labels) {
+        staleEditor(null, close)
+        return
+    }
     val draft = Category(
         id = original?.id.orEmpty(), kind = kind,
         name = if (original != null && name.trim() == initial) original.name else LocalName(name.trim()),

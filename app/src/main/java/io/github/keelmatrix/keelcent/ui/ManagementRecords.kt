@@ -17,6 +17,21 @@ import io.github.keelmatrix.keelcent.KeelViewModel
 import io.github.keelmatrix.keelcent.R
 import io.github.keelmatrix.keelcent.data.*
 import androidx.compose.ui.window.Dialog
+import java.io.Serializable
+
+/** Match the original editable fields, even after rotation. Unrelated remote edits remain safe. */
+@Composable
+internal fun staleEditor(target: Serializable?, dismiss: () -> Unit): Boolean {
+    val original by rememberSaveable { mutableStateOf(target) }
+    if (target != null && target == original) return false
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(stringResource(R.string.mg_stale_title)) },
+        text = { Text(stringResource(R.string.mg_stale_body)) },
+        confirmButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.close)) } }
+    )
+    return true
+}
 
 @Composable
 internal fun ManageProfiles(model: KeelViewModel, onProfile: (String) -> Unit, close: () -> Unit) {
@@ -52,7 +67,7 @@ internal fun ManageProfiles(model: KeelViewModel, onProfile: (String) -> Unit, c
             }
         }
     }
-    if (renaming) {
+    if (renaming && !staleEditor(profile.name) { renaming = false }) {
         RecordEditor(
             title = R.string.edit_profile, label = R.string.mg_profile_name,
             initialName = profile.name.localized(), busy = model.busy,
@@ -60,7 +75,7 @@ internal fun ManageProfiles(model: KeelViewModel, onProfile: (String) -> Unit, c
             close = { renaming = false }, save = { name, _ -> model.rename(name) }
         )
     }
-    if (deleting) {
+    if (deleting && !staleEditor(profile.revision) { deleting = false }) {
         ManagementConfirm(
             stringResource(R.string.mg_delete_title, profile.name.localized()),
             stringResource(R.string.mg_delete_hint), R.string.mg_delete_profile, { deleting = false }
@@ -112,6 +127,8 @@ internal fun ManageAccounts(model: KeelViewModel) {
     }
     editing?.let { id ->
         val item = profile.activeAccounts.find { it.id == id }
+        val target = item?.let { Triple(it.name, it.opening, it.unit) }
+        if (id.isNotEmpty() && staleEditor(target) { editing = null }) return@let
         var accountUnit by rememberSaveable(id) { mutableStateOf(item?.unit ?: profile.unit) }
         RecordEditor(
             title = if (item == null) R.string.new_account else R.string.mg_edit_account,
@@ -154,6 +171,7 @@ internal fun ManagePayers(model: KeelViewModel) {
     }
     editing?.let { id ->
         val item = profile.activeMembers.find { it.id == id }
+        if (id.isNotEmpty() && staleEditor(item?.name) { editing = null }) return@let
         RecordEditor(
             title = if (item == null) R.string.mg_add_payer else R.string.mg_edit_payer,
             label = R.string.mg_payer_name, initialName = item?.name?.localized().orEmpty(),

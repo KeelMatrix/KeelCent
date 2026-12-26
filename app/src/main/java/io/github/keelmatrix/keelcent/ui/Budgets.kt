@@ -81,7 +81,7 @@ fun Budgets(
     val month = YearMonth.from(today)
     val sections = remember(profile, month) { profile.budgetSections(month) }
     val categories = sections.flatMap { it.categories }
-    var editing by rememberSaveable(profile.id, profile.unit) { mutableStateOf<String?>(null) }
+    var editing by rememberSaveable(profile.id) { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -144,7 +144,10 @@ fun Budgets(
             }
         }
     }
-    categories.firstOrNull { it.id == editing && !it.archived }?.let { category ->
+    editing?.let { id ->
+        val category = categories.firstOrNull { it.id == id && !it.archived }
+        val target = category?.let { Triple(it, profile.budgets[it], profile.budgetUnit(it)) }
+        if (staleEditor(target) { editing = null } || category == null) return@let
         LimitDialog(
             category, profile.budgets[category] ?: 0L, profile.budgetUnit(category),
             onSave = { amount, unit -> editing = null; onEdit(category, amount, unit) },

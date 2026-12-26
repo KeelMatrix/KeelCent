@@ -9,14 +9,14 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 /** The database is authoritative. Every write advances the profile revision in the same transaction. */
-class LedgerStore(private val db: KeelDatabase) : LedgerRepository {
+class LedgerStore(private val db: KeelDatabase, private val uid: String? = null) : LedgerRepository {
     private val dao = db.ledger()
 
     override val profiles: Flow<List<Profile>> = flow {
         var previous = emptyMap<String, Profile>()
-        db.invalidationTracker.createFlow("profiles").collect {
+        db.invalidationTracker.createFlow("profiles", "bindings").collect {
             val next = db.withTransaction {
-                dao.profiles().map { row ->
+                db.sync().visible(uid).map { row ->
                     previous[row.id]?.takeIf { it.revision == row.audit.revision }
                         ?: dao.read(row).domain()
                 }
@@ -26,28 +26,44 @@ class LedgerStore(private val db: KeelDatabase) : LedgerRepository {
         }
     }.distinctUntilChanged()
 
-    private suspend fun actor(): String = dao.actor() ?: newId().also { id ->
+    /** An explicit local move. No copy, network access or upload permission. */
+    suspend fun claim(expected: Profile) {
+        val owner = requireNotNull(uid)
+        db.withTransaction {
+            val profile = requireNotNull(db.sync().profile(expected.id))
+            require(profile.audit.deletedAt == null && profile.audit.revision == expected.revision)
+            require(db.sync().binding(profile.id) == null)
+            db.sync().put(Binding(profile.id, owner))
+        }
+    }
+
+    private suspend fun actor(): String {
+        val current = if (uid == null) dao.actor() else dao.authenticated(uid)
+        if (current != null) return current
+        val id = newId()
         val now = System.currentTimeMillis()
-        dao.insertIdentity(IdentityRow(id, null, Audit(now, id, now, id, 1)))
-        dao.insertActor(ActorRow(identityId = id))
+        dao.insertIdentity(IdentityRow(id, uid, Audit(now, id, now, id, 1)))
+        if (uid == null) dao.insertActor(ActorRow(identityId = id))
+        return id
     }
 
     override suspend fun create(name: String, unit: MoneyUnit, account: String, opening: Long, accountUnit: MoneyUnit): String =
         db.withTransaction {
             val profile = Finance.create(name, unit, account, opening, accountUnit)
-            require(dao.profiles().none { it.name.equals(profile.name.en, true) })
+            require(db.sync().visible(uid).none { it.name.equals(profile.name.en, true) })
             Writer(dao, actor()).persist(null, profile)
+            if (uid != null) db.sync().put(Binding(profile.id, uid))
             profile.id
         }
 
     override suspend fun change(expected: Profile, change: Change) {
         db.withTransaction {
-            val rows = dao.profiles()
+            val rows = db.sync().visible(uid)
             val row = rows.single { it.id == expected.id }
             check(row.audit.revision == expected.revision) { "Stale profile revision" }
             val persisted = dao.read(row)
             val next = persisted.domain().applyChange(change)
-            require(rows.none { it.id != next.id && it.name.equals(next.name.en, true) })
+            if (change is Change.Rename) require(rows.none { it.id != next.id && it.name.equals(next.name.en, true) })
             Writer(dao, actor()).persist(persisted, next)
         }
     }

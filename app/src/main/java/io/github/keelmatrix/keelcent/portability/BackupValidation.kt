@@ -9,7 +9,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 private const val MAX_TIMESTAMP = 253402300799999L
-private val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+internal val backupId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 /** The journal contains the same typed fields as an entry, without grants or receipt wrappers. */
 internal fun Fields.entry(): EntryRow {
@@ -46,7 +46,7 @@ internal class BackupValidation(data: Snapshot) {
     init {
         val ids = hashSetOf<String>()
         fun row(id: String, parent: String, audit: Audit, deletable: Boolean = false) {
-            require(uuid.matches(id) && ids.add(id) && parent == profile)
+            require(backupId.matches(id) && ids.add(id) && parent == profile)
             audit.validate(deletable)
         }
         fun archive(at: Long?) = require(at == null || at in 0..MAX_TIMESTAMP)
@@ -79,7 +79,10 @@ internal class BackupValidation(data: Snapshot) {
             row(it.id, it.profileId, it.audit, true)
             require(it.position >= 0 && it.categoryId in categories && favorites.add(it.categoryId))
         }
-        data.plans.forEach { row(it.id, it.profileId, it.audit) }
+        data.plans.forEach {
+            row(it.id, it.profileId, it.audit)
+            require(backupId.matches(it.seriesId))
+        }
         data.skips.forEach { row(it.id, it.profileId, it.audit) }
         data.schedules.forEach {
             row(it.id, it.profileId, it.audit, true)

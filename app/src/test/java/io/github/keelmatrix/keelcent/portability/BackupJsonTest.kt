@@ -100,6 +100,10 @@ class BackupJsonTest {
             changed("\"scale\":2", "\"scale\":2,\"scale\":2"),
             changed("\"scale\":2", "\"scale\":\"2\""),
             changed("\"scale\":2", "\"scale\":2,\"grant\":true"),
+            changed("\"createdBy\":\"", "\"createdBy\":\"external-"),
+            changed("\"actor\":\"", "\"actor\":\"invalid-"),
+            changed("\"label\":\"Анна\"", "\"label\":\"${"a".repeat(513)}\""),
+            changed("\"createdAt\":\"2024", "\"createdAt\":\"0000"),
             changed("\"amount\":1", "\"amount\":1.5"),
             changed("\"amount\":1", "\"amount\":0"),
             changed(id(1), id(98)), changed(id(4), "invalid-id"),
@@ -109,6 +113,36 @@ class BackupJsonTest {
         assertThrows(UnsupportedBackupException::class.java) { decode(changed("\"schema\":7", "\"schema\":8")) }
         assertThrows(IllegalArgumentException::class.java) {
             BackupJson.read(byteArrayOf(0x7b, 0xc3.toByte(), 0x7d).inputStream())
+        }
+    }
+
+    @Test fun previewTimestampStaysInsideDisplayableCalendarYears() {
+        for (value in listOf("0001-01-01T00:00:00Z", "9999-12-31T23:59:59.999999999Z")) {
+            val time = Instant.parse(value)
+            assertEquals(time, decode(encode(time = time)).createdAt)
+        }
+        for (value in listOf("0000-12-31T23:59:59Z", "+10000-01-01T00:00:00Z")) {
+            assertThrows(IllegalArgumentException::class.java) { encode(time = Instant.parse(value)) }
+        }
+    }
+
+    @Test fun budgetRejectsExcessiveMapsAndLargePayloadsBeforeRetention() {
+        val heap = 256L * 1024 * 1024
+        val normal = BackupReadBudget(mapOf("profiles" to 1, "accounts" to 8, "entries" to 50_000,
+            "events" to 50_000), heap)
+        normal.financial(first.fields())
+        normal.history("Анна", null, event.afterJson)
+        assertThrows(BackupTooLargeException::class.java) {
+            BackupReadBudget(mapOf("accounts" to 500_000), heap)
+        }
+        assertThrows(BackupTooLargeException::class.java) {
+            BackupReadBudget(mapOf("events" to 1), 1024L).history("Анна", null, event.afterJson)
+        }
+        assertThrows(BackupTooLargeException::class.java) {
+            BackupReadBudget(mapOf("entries" to 1), 2048L).financial(first.fields())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            normal.financial(first.copy(quotes = ";".repeat(1000)).fields())
         }
     }
 

@@ -11,7 +11,7 @@ A backup is a manual, offline snapshot of one authorized Room profile. This file
 | `format` | Exact discriminator `keelcent.profile` |
 | `version` | Integer backup format version, initially 1 |
 | `schema` | Source Room schema version 7. The local restore receipt table itself is excluded. |
-| `createdAt` | UTC ISO 8601 instant |
+| `createdAt` | UTC ISO 8601 instant, years 0001 through 9999 |
 | `counts` | Exact array lengths for every records section, including tombstones and all retained events |
 | `records` | The ordered tables listed below, with one object per financial record |
 | `fingerprint` | Lowercase hexadecimal SHA-256 of the records portion, independent of the backup creation time |
@@ -41,6 +41,8 @@ Financial record IDs remain intact in the document to preserve reference integri
 
 ## Validation and portability
 
-Before showing a preview, KeelCent checks the type and version, UTF-8 encoding, complete section counts, integrity digests, identifiers, local references, monetary precision, audit events and full financial invariants. Missing currencies, duplicate keys, foreign references, unsupported versions and damaged files fail before any ledger write. The decoder consumes entries and journal records one at a time. To bound memory and parsing work, format 1 accepts up to 500,000 combined rows across all sections, 512 MiB of encoded data and 128 KiB per encoded string including its closing quote. The writer applies the same bounds. Both operations may need additional memory for the validated ledger.
+Before showing a preview, KeelCent checks the type and version, UTF-8 encoding, complete section counts, integrity digests, identifiers, local references, monetary precision, audit events and full financial invariants. Missing currencies, duplicate keys, foreign references, unsupported versions and damaged files fail before any ledger write. Financial identifiers and actor aliases use canonical lowercase UUIDs. The reader checks each record's identifiers and profile reference before retaining it.
+
+Format 1 accepts up to 500,000 combined rows across all sections, 512 MiB of encoded data and 128 KiB per encoded string including its closing quote. The writer applies the same bounds. These format ceilings do not guarantee that every phone can load every file. The decoder streams entries and journal records individually, then retains a validated ledger for preview and atomic import. Before reading the arrays it estimates memory for the declared row counts, including temporary metadata maps, domain objects and indexes. It also charges notes, conversions and journal payloads as they arrive. A document whose estimated footprint exceeds three quarters of the application's heap limit is refused before import. Keep the original file and retry on a device with a larger application heap.
 
 After review and explicit confirmation, restoration generates independent identifiers, rewrites references including deterministic occurrences, and saves the new ledger and its duplicate-detection receipt in one transaction. The original ledger and its synchronization state are unaffected. Keep the source and its backup until you verify the restored balances, reports, archived records, schedule status and transaction history. For a different device, Firebase project or a future production app, use the backup through the native document picker. No access to the original Firebase instance is necessary.

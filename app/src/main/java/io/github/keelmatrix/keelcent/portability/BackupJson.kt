@@ -7,6 +7,7 @@ import io.github.keelmatrix.keelcent.cloud.Fields
 import io.github.keelmatrix.keelcent.cloud.fields
 import io.github.keelmatrix.keelcent.cloud.records
 import io.github.keelmatrix.keelcent.cloud.snapshot
+import io.github.keelmatrix.keelcent.data.MoneyUnit
 import io.github.keelmatrix.keelcent.storage.*
 import java.io.*
 import java.nio.charset.CodingErrorAction
@@ -24,6 +25,7 @@ internal data class Archive(
 }
 
 internal class UnsupportedBackupException : IllegalArgumentException("Unsupported backup version")
+internal class BackupTooLargeException : IOException("Backup exceeds the device memory budget")
 
 /**
  * Versioned, canonical JSON. Only a fixed financial schema crosses this boundary.
@@ -37,6 +39,10 @@ internal object BackupJson {
         "plans", "schedules", "skips")
     private val sections = tables + listOf("entries", "events")
     private val actors = setOf("createdBy", "updatedBy", "ownerId", "identityId")
+    private val references = actors + setOf("id", "profileId", "parentId", "accountId", "toAccountId",
+        "payerId", "categoryId", "seriesId", "scheduleId")
+    private val codes = setOf("currency", "kind", "icon", "tint", "frequency", "period", "weekdays", "monthDays", "zone")
+    private val timestamps = Instant.parse("0001-01-01T00:00:00Z")..Instant.parse("9999-12-31T23:59:59.999999999Z")
 
     fun write(
         output: OutputStream, snapshot: Snapshot, events: List<LedgerEvent>,
@@ -50,7 +56,7 @@ internal object BackupJson {
         createdAt: Instant, checkActive: () -> Unit
     ): String {
         checkActive()
-        require(createdAt.toEpochMilli() in 0..253402300799999L)
+        require(createdAt in timestamps)
         val validator = BackupValidation(snapshot)
         val pid = snapshot.row.id
         val aliases = mutableMapOf<String, String>()
@@ -169,12 +175,14 @@ internal object BackupJson {
         require(reader.text("format") == FORMAT)
         if (reader.number("version") != VERSION.toLong() || reader.number("schema") != SCHEMA.toLong())
             throw UnsupportedBackupException()
-        val time = Instant.parse(reader.text("createdAt"))
+        val time = Instant.parse(reader.text("createdAt").also { require(it.length <= 30) })
+        require(time in timestamps)
         reader.key("counts")
         reader.beginObject()
         val counts = sections.associateWith { Math.toIntExact(reader.number(it)) }
         reader.endObject()
         checkCounts(counts)
+        val memory = BackupReadBudget(counts)
         reader.key("records")
         reader.beginObject()
         fun array(name: String, row: (Int) -> Unit) {
@@ -187,31 +195,47 @@ internal object BackupJson {
             reader.endArray()
         }
         val rows = linkedMapOf<String, Fields>()
+        var profile: String? = null
         for (table in tables) array(table) {
-            val fields = reader.record()
+            val fields = reader.record(profile)
             val id = fields.getValue("id") as String
+            if (table == "profiles") profile = id
+            memory.financial(fields)
             require(rows.put("${table}_$id", fields) == null)
         }
-        val id = rows.values.first().getValue("id") as String
+        val id = requireNotNull(profile)
         val skeleton = rows.snapshot(id)
         rows.clear()
         val entries = ArrayList<EntryRow>()
-        array("entries") { entries.add(reader.record().entry()) }
+        array("entries") {
+            val fields = reader.record(id)
+            memory.financial(fields)
+            entries.add(fields.entry())
+        }
         val events = ArrayList<LedgerEvent>()
         array("events") { index ->
             reader.beginObject()
             val entry = reader.text("entryId")
+            require(backupId.matches(entry))
             val actor = reader.text("actor")
+            require(backupId.matches(actor))
             val label = reader.text("label")
+            require(label.length <= 512)
             val at = reader.number("at")
+            fun state(): String {
+                val fields = reader.record(id)
+                require(fields["id"] == entry)
+                return fields.json()
+            }
             reader.key("before")
             val before = if (reader.peek() == JsonToken.NULL) {
                 reader.nextNull()
                 null
-            } else reader.record().json()
+            } else state()
             reader.key("after")
-            val after = reader.record().json()
+            val after = state()
             reader.endObject()
+            memory.history(label, before, after)
             events.add(LedgerEvent(aliasId(id, "history", index), id, entry, actor, label, at, before, after, -1))
         }
         reader.endObject()
@@ -230,14 +254,22 @@ internal object BackupJson {
         return Archive(data, events, time, calculated)
     }
 
-    private fun JsonReader.record(): Fields {
+    private fun JsonReader.record(profile: String?): Fields {
         beginObject()
         val result = linkedMapOf<String, Any?>()
         while (hasNext()) {
             val key = nextName()
             require(key.length <= 32 && key !in result && result.size < 40)
             result[key] = when (peek()) {
-                JsonToken.STRING -> nextString()
+                JsonToken.STRING -> nextString().also { value ->
+                    when {
+                        key in references -> require(backupId.matches(value))
+                        key == "name" || key == "nameRu" -> require(value.length <= 36)
+                        key == "note" -> require(value.length <= 500)
+                        key == "quotes" -> Unit // Varying number of exact conversion records.
+                        else -> require(key in codes && value.length <= 256)
+                    }
+                }
                 JsonToken.NUMBER -> nextString().toLong()
                 JsonToken.BOOLEAN -> nextBoolean()
                 JsonToken.NULL -> { nextNull(); null }
@@ -245,6 +277,9 @@ internal object BackupJson {
             }
         }
         endObject()
+        require(result["id"] is String && result["profileId"] == profile)
+        require(result["createdBy"] is String && result["updatedBy"] is String)
+        require(result["createdAt"] is Long && result["updatedAt"] is Long && result["revision"] is Long)
         return result
     }
 
@@ -277,6 +312,45 @@ internal object BackupJson {
     private object Discard : OutputStream() {
         override fun write(b: Int) = Unit
         override fun write(bytes: ByteArray, off: Int, len: Int) = Unit
+    }
+}
+
+/**
+ * The wire size alone cannot bound Android heap use. A metadata map temporarily coexists with
+ * typed rows and their canonical round trip. Entries coexist with domain objects and indexes.
+ * Charge those structures before allocating arrays, then account for variable-length payloads.
+ * Keep at least a quarter of the heap for the running application and temporary parser objects.
+ */
+internal class BackupReadBudget(counts: Map<String, Int>, heap: Long = Runtime.getRuntime().maxMemory()) {
+    private var remaining = heap / 4 * 3
+
+    init {
+        for ((name, count) in counts) {
+            val perRecord = when (name) {
+                "entries" -> 1_536L
+                "events" -> 512L
+                else -> 8_192L
+            }
+            consume(count * perRecord)
+        }
+    }
+
+    fun financial(fields: Fields) {
+        val quotes = fields["quotes"] as? String ?: return
+        val pairs = if (quotes.isEmpty()) 0 else 1 + quotes.count { it == ';' }
+        // Each registered code supports up to five historical scales (0..4).
+        require(pairs <= MoneyUnit.entries.size * 5)
+        val note = fields["note"] as? String
+        consume(2L * (quotes.length + note.orEmpty().length) + 256L * pairs)
+    }
+
+    fun history(label: String, before: String?, after: String) {
+        consume(2L * (label.length + before.orEmpty().length + after.length))
+    }
+
+    private fun consume(bytes: Long) {
+        if (bytes !in 0..remaining) throw BackupTooLargeException()
+        remaining -= bytes
     }
 }
 

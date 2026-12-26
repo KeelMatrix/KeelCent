@@ -1,5 +1,6 @@
 package io.github.keelmatrix.keelcent.cloud
 
+import android.app.Application
 import android.content.Context
 import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,7 +18,14 @@ import io.github.keelmatrix.keelcent.storage.LedgerStore
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOf
@@ -41,8 +49,8 @@ class DeviceSyncTest {
         val id = args.getString("id")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val variant = when (phase) {
-            "seed", "first", "second", "verify" -> "debug"
-            "offline", "resume", "local", "server", "signout", "signedout" -> "debug2"
+            "seed", "first", "second", "verify", "publish" -> "debug"
+            "offline", "resume", "local", "server", "listen", "signout", "signedout" -> "debug2"
             else -> error("Unknown validation phase")
         }
         require(BuildConfig.DEBUG && BuildConfig.CLOUD_CONFIGURED)
@@ -137,6 +145,7 @@ class DeviceSyncTest {
                     run.checkCurrent(825)
                     check(store.profiles.first().size == 1)
                 }
+                "listen", "publish" -> autoRoundTrip(context, db, uid, key, remote, run, phase == "publish")
                 "signout" -> {
                     run.checkCurrent(825)
                     run.checkCopies(setOf(725L, 875L))
@@ -150,6 +159,66 @@ class DeviceSyncTest {
             check(auth.currentUser?.uid == uid)
             check(LedgerStore(db).profiles.first().isEmpty())
             check(LedgerStore(db, "isolated-other-user").profiles.first().isEmpty())
+        }
+    }
+
+    /** Both real sessions must use their own Room observer and Firestore listener.
+     * No explicit engine synchronization, app database, real worker or change to sync preferences.
+     */
+    private suspend fun autoRoundTrip(
+        context: Context, db: KeelDatabase, uid: String, key: String, remote: Remote,
+        ledger: Validation, publisher: Boolean
+    ) = withContext(Dispatchers.Main) {
+        ledger.checkCurrent(825)
+        val base = db.sync().observe(uid).first().single().binding
+        check(base.profileId == key && base.conflictAt == null)
+        val generation = MutableStateFlow(0L)
+        val scoped = object : Remote by remote {
+            override fun watch() = remote.watch().onEach { generation.value = it.getValue(key).generation }
+        }
+        val job = Job(coroutineContext[Job])
+        var scheduled = false
+        val session = CloudSession(
+            context.applicationContext as Application, db, CoroutineScope(coroutineContext + job),
+            onSession = { check(it == uid) },
+            remoteFor = { firebase, owner ->
+                check(firebase.currentUser?.uid == uid && owner == uid)
+                scoped
+            },
+            scheduleRetry = { _, owner -> check(owner == uid); scheduled = true }
+        )
+        suspend fun accepted(step: Long) {
+            val target = base.generation + step
+            generation.first { it >= target }
+            db.sync().observe(uid).first { states ->
+                val state = states.single()
+                check(state.binding.profileId == key && state.binding.conflictAt == null)
+                state.binding.generation >= target && state.binding.acknowledged == state.revision
+            }
+        }
+        try {
+            accepted(0)
+            while (session.status.syncing || !session.status.admin) delay(50)
+            check(!session.status.paused && generation.value == base.generation)
+            if (publisher) {
+                ledger.edit(925)
+            } else {
+                InstrumentationRegistry.getInstrumentation().sendStatus(1, Bundle().apply {
+                    putString("stream", "\nM4_LISTENING\n")
+                })
+                accepted(1)
+                ledger.checkCurrent(925)
+                ledger.edit(825)
+            }
+            accepted(2)
+            ledger.checkCurrent(825)
+            while (session.status.syncing || session.status.pending != 0) delay(50)
+            val final = session.status
+            check(scheduled && final.linked == setOf(key) && final.lastSuccess != null)
+            check(!final.failed && final.conflicts.isEmpty() && final.storedConflicts == 0)
+        } finally {
+            session.close()
+            job.cancelAndJoin()
         }
     }
 }

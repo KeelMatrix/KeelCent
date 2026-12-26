@@ -71,7 +71,13 @@ class LedgerWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
 class CloudSession(
     private val app: Application, private val db: KeelDatabase, private val scope: CoroutineScope,
-    private val onSession: (String?) -> Unit
+    private val onSession: (String?) -> Unit,
+    private val remoteFor: (FirebaseAuth, String) -> Remote = { firebase, owner ->
+        FirestoreRemote(firestore, firebase, owner)
+    },
+    private val scheduleRetry: (Context, String) -> Unit = { context, owner ->
+        LedgerWorker.schedule(context, owner)
+    }
 ) {
     private val auth = if (BuildConfig.CLOUD_CONFIGURED) CloudAuth() else null
     var status by mutableStateOf(CloudStatus(enabled = auth != null))
@@ -97,7 +103,7 @@ class CloudSession(
         if (user == null) return
         val owner = user.uid
         val firebase = FirebaseAuth.getInstance()
-        val remote = FirestoreRemote(firestore, firebase, owner)
+        val remote = remoteFor(firebase, owner)
         val channel = requests
         val sync = SyncEngine(db, owner, remote) { firebase.currentUser?.uid == owner && requests === channel }
         engine = sync
@@ -109,7 +115,7 @@ class CloudSession(
                         storedConflicts = states.count { it.binding.conflictAt != null },
                         lastSuccess = states.mapNotNull { it.binding.successAt }.maxOrNull() ?: status.lastSuccess)
                     if (pending > 0 && !status.paused) {
-                        LedgerWorker.schedule(app, owner)
+                        scheduleRetry(app, owner)
                         channel.trySend(false)
                     }
                 }

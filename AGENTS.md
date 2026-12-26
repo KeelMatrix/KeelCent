@@ -98,6 +98,9 @@ The instrumentation classes under `app/src/androidTest/java/io/github/keelmatrix
 | second | debug | Check convergence and publish next edit |
 | server | debug2 | Keep server version and retain device copy |
 | verify | debug | Check server listener and final balances |
+| listen + publish | debug2 + debug | Start listen first. At M4_LISTENING start publish from another terminal. Verify both automatic uploads and both listener updates before either test exits. |
 | signout, signedout | debug2 | Verify session removal and hidden records after restart |
+
+The automatic test uses two simultaneous instrumentation processes. Enable automatic sync in both variants beforehand. Both sessions observe the same isolated development profile. They send the test expense from EUR 8.25 to EUR 9.25 and back to EUR 8.25 with no call to manual sync. A scoped transport filters the server headers and rejects foreign profile IDs. The test records retry scheduling without waking a worker in the user's normal database.
 
 Keep this file current with the source map, interaction contracts and verified commands as the project evolves.

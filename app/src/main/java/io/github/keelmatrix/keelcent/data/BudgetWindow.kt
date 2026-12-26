@@ -29,3 +29,22 @@ fun Profile.budgetWindows(span: DateSpan): List<BudgetWindow> {
         if (last < first) null else BudgetWindow(versions, first, last)
     }
 }
+
+/**
+ * The full contractual limit and rollover stay unchanged. This second measure shows only
+ * the portion of this budget attributable to the current report, in the budget's own unit.
+ */
+fun BudgetResult.contribution(profile: Profile, report: Analytics): Measure? {
+    val selected = report.flow.expenses.filter
+    val prior = selected.category
+    val intersection = when {
+        category == null || prior?.id == category.id || prior?.parentId == category.id -> prior
+        prior == null || category.parentId == prior.id -> category
+        else -> return null
+    }
+    val first = maxOf(report.span.start, from)
+    val last = minOf(report.span.end, through)
+    if (first > last) return null
+    val query = selected.copy(category = intersection, from = first, through = last)
+    return query.entries(profile).flow(plan.unit, query).expenses
+}

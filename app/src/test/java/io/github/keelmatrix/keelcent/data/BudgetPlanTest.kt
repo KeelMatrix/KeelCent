@@ -62,6 +62,12 @@ class BudgetPlanTest {
         assertEquals(feb, all.after(prior.through))
         assertNull(all.before(prior.from))
         assertEquals(300L, p.analytics(span).flow.expenses.known)
+        val selected = p.analytics(span, HistoryFilter(categoryIds = setOf(food.id)))
+        val share = checkNotNull(latest.contribution(p, selected))
+        assertEquals(300L, share.known)
+        assertEquals(share.known, share.filter.entries(p).single().amount)
+        assertEquals(0L, prior.contribution(p, selected)?.known)
+        assertNull(prior.contribution(p, p.analytics(DateSpan(feb, mar))))
         for (window in windows) {
             val row = p.budgetResults(feb, mar, window.seriesId).single()
             assertEquals(300L, row.spent)

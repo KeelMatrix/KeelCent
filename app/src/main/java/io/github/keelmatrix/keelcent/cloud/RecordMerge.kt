@@ -9,6 +9,7 @@ internal fun Binding.baseline() = stamps.lineSequence().filter { it.isNotBlank()
 }
 
 private val metadata = setOf("revision", "updatedBy", "updatedAt")
+private val creation = setOf("createdAt", "createdBy")
 internal fun Fields.content() = this - metadata
 
 /** Financial content, not a clock value, determines whether a row changed independently. */
@@ -39,7 +40,17 @@ internal fun mergeRows(
     for ((key, localRow) in local) {
         val server = cloud[key]
         val changed = server?.modifiedSince(baseline[key]) ?: (key in baseline)
-        if (localRow.content() == server?.content()) {
+        val firstMeeting = server != null && key !in baseline
+        val generated = key.startsWith("entries_") && localRow["scheduleId"] != null
+        val deterministic = generated || key.startsWith("skips_") || key.startsWith("plans_")
+        // Independent generators have different actors and clocks. The accepted posting
+        // owns attribution and any later edit or deletion, even after our offline catch-up.
+        val samePosting = firstMeeting && generated && localRow["revision"] == 1L &&
+            server["scheduleId"] == localRow["scheduleId"] &&
+            server["scheduledDay"] == localRow["scheduledDay"]
+        val sameChoice = firstMeeting && deterministic &&
+            localRow.content() - creation == server.content() - creation
+        if (samePosting || sameChoice || localRow.content() == server?.content()) {
             if (key in queued && changed) converged += key
             continue
         }
@@ -48,6 +59,13 @@ internal fun mergeRows(
         if (key !in queued && !localRow.modifiedSince(baseline[key])) continue
         if (changed) conflicts += key
         result[key] = localRow
+    }
+    // A committed skip and a posted entry are mutually exclusive. A competing local
+    // operation must remain reviewable and cannot replace a posted or skipped slot.
+    for ((key, row) in local) {
+        if (key in baseline || row["scheduleId"] == null) continue
+        val opposing = if (key.startsWith("skips_")) "entries_" else "skips_"
+        if (opposing + row["id"] in cloud) conflicts += key
     }
     // Two simultaneous limits for the same category cannot both be active.
     for (prefix in listOf("budgets_", "favorites_")) {

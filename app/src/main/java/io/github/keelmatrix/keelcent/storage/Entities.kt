@@ -94,7 +94,9 @@ data class EntryRow(
     val localDay: Long, val nanoOfDay: Long, val zone: String, val note: String,
     @Embedded val audit: Audit,
     @ColumnInfo(defaultValue = "2") val scale: Int,
-    @ColumnInfo(defaultValue = "''") val quotes: String
+    @ColumnInfo(defaultValue = "''") val quotes: String,
+    val scheduleId: String? = null,
+    val scheduledDay: Long? = null
 )
 
 @Entity(tableName = "budgets", foreignKeys = [

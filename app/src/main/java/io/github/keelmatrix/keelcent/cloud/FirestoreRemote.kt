@@ -175,7 +175,7 @@ class FirestoreRemote(
             val previous = if (base == 0L) emptyMap() else entries.associate { it.first.id to tx.get(it.first) }
             tx.set(ledger, mapOf(
                 "ownerId" to owner, "generation" to next.generation, "operation" to operation,
-                "count" to count.toLong(), "format" to 2L, "updatedAt" to FieldValue.serverTimestamp()
+                "count" to count.toLong(), "format" to 3L, "updatedAt" to FieldValue.serverTimestamp()
             ))
             rows.forEach { (ref, value) ->
                 val old = previous[ref.id]
@@ -223,7 +223,7 @@ class FirestoreRemote(
 
     private fun DocumentSnapshot.readHead(): Head {
         val fields = checkNotNull(data)
-        check(uuid.matches(id) && fields["ownerId"] == owner && fields["format"] in listOf(1L, 2L))
+        check(uuid.matches(id) && fields["ownerId"] == owner && fields["format"] in listOf(1L, 2L, 3L))
         val generation = fields.getValue("generation") as Long
         val operation = fields.getValue("operation") as String
         val count = fields.getValue("count") as Long
@@ -246,6 +246,7 @@ class FirestoreRemote(
 
     private companion object {
         val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-        val tables = setOf("profiles", "accounts", "members", "categories", "entries", "budgets", "favorites")
+        val tables = setOf("profiles", "accounts", "members", "categories", "entries", "budgets", "favorites",
+            "plans", "schedules", "skips")
     }
 }

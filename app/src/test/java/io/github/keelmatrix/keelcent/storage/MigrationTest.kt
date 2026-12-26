@@ -30,6 +30,9 @@ class MigrationTest {
     @Test
     fun migrateVersionFourWithPendingLinkedProfile() = migrate(4, MoneyUnit.KWD)
 
+    @Test
+    fun migrateVersionFiveWithGrantAndJournal() = migrate(5, MoneyUnit.USD)
+
     private fun migrate(version: Int, unit: MoneyUnit) = runBlocking(Dispatchers.IO) {
         val context: Context = RuntimeEnvironment.getApplication()
         val file = "migrate.db"
@@ -66,11 +69,19 @@ class MigrationTest {
                 if (version == 4) {
                     sql.execSQL("INSERT INTO bindings VALUES ('p','owner',1,5,0,'stamps','token',1,'attempt',10,NULL)")
                 }
+                if (version == 5) {
+                    sql.execSQL("""INSERT INTO bindings(profileId,uid,linked,generation,acknowledged,stamps,
+                        attempted,attemptedStamps,sharedOwner,rights,grantVersion,historyCursor)
+                        VALUES ('p','owner',1,7,0,'base',0,'','another','VIEW,CREATE',42,7)""")
+                    sql.execSQL("""INSERT INTO journal(eventId,profileId,entryId,actor,label,at,afterJson,generation)
+                        VALUES ('event','p','e','owner','',5,'{}',0)""")
+                }
                 sql.version = version
             }
             val db = KeelDatabase.open(context, file)
             try {
-                val profile = LedgerStore(db, if (version == 4) "owner" else null).profiles.first().single()
+                val profile = LedgerStore(db, if (version >= 4) "owner" else null).profiles.first().single()
+                assertEquals(0, profile.schedules.size + profile.plans.size + profile.skips.size)
                 assertEquals(unit, profile.unit)
                 assertEquals(unit, profile.accounts.single().unit)
                 assertEquals(if (version == 3) MoneyUnit.JPY else unit, profile.entries.single().unit)
@@ -83,6 +94,11 @@ class MigrationTest {
                     assertEquals(Binding("p", "owner", true, 5, 0, "stamps", "token", 1, "attempt", 10),
                         db.sync().binding("p"))
                     assertEquals(emptyList<LedgerEvent>(), db.journal().pending("p"))
+                } else if (version == 5) {
+                    assertEquals("another", profile.ownerUid)
+                    assertEquals(42L, db.sync().binding("p")?.grantVersion)
+                    assertEquals(7L, db.sync().binding("p")?.historyCursor)
+                    assertEquals("event", db.journal().pending("p").single().eventId)
                 } else assertEquals(null, db.sync().binding("p"))
                 assertEquals(unit, profile.trash.single().unit)
                 assertEquals(2L, profile.trash.single().revision)
@@ -92,7 +108,7 @@ class MigrationTest {
                 assertEquals(mapOf(unit to 875L), profile.balances)
                 assertEquals("Tea", profile.entries.single().note.en)
                 assertEquals(profile.members.single().id, profile.entries.single().memberId)
-                assertEquals(5, db.openHelper.readableDatabase.version)
+                assertEquals(6, db.openHelper.readableDatabase.version)
             } finally {
                 db.close()
             }

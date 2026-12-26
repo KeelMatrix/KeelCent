@@ -34,9 +34,38 @@ data class Member(val id: String, val name: LocalName, val archived: Boolean = f
 data class Account(val id: String, val name: LocalName, val opening: Long, val archived: Boolean = false,
     val unit: MoneyUnit)
 
-/** A positive target amount plus the exact decimal rate if the user entered a rate. */
-data class Quote(val amount: Long, val rate: String? = null) {
+/** Direct settlement, manual rate, or a dated reference estimate. Never look up a saved rate again. */
+data class Quote(
+    val amount: Long, val rate: String? = null, val source: String? = null, val effectiveDate: LocalDate? = null
+) {
+    val estimated get() = source != null
+
+    init {
+        require(if (source == null) effectiveDate == null
+            else source == FRANKFURTER && effectiveDate != null && !rate.isNullOrEmpty())
+    }
+
     companion object {
+        const val FRANKFURTER = "F"
+
+        fun encode(quotes: Map<MoneyUnit, Quote>): String =
+            quotes.entries.sortedBy { it.key.name }.joinToString(";") { (unit, quote) ->
+                val suffix = if (quote.estimated) ":${quote.source}:${quote.effectiveDate}" else ""
+                "${unit.name}:${unit.scale}:${quote.amount}:${quote.rate.orEmpty()}$suffix"
+            }
+
+        fun decode(text: String): Map<MoneyUnit, Quote> = buildMap {
+            if (text.isEmpty()) return@buildMap
+            for (record in text.split(';')) {
+                val fields = record.split(':')
+                require(fields.size == 4 || fields.size == 6)
+                val unit = MoneyUnit.valueOf(fields[0], fields[1].toInt())
+                require(unit !in this)
+                put(unit, Quote(fields[2].toLong(), fields[3].ifEmpty { null },
+                    fields.getOrNull(4), fields.getOrNull(5)?.let(LocalDate::parse)))
+            }
+        }
+
         private val pattern = Regex("[0-9]{1,24}([.,][0-9]{1,24})?")
 
         // Major target units per one original major unit. Round only the final posting.
@@ -67,7 +96,9 @@ data class Entry(
     val zone: String = ZoneId.systemDefault().id,
     val revision: Long = 0,
     val unit: MoneyUnit,
-    val quotes: Map<MoneyUnit, Quote> = emptyMap()
+    val quotes: Map<MoneyUnit, Quote> = emptyMap(),
+    val scheduleId: String? = null,
+    val scheduledDate: LocalDate? = null
 ) {
     fun amountIn(target: MoneyUnit): Long? = if (target == unit) amount else quotes[target]?.amount
 }
@@ -97,7 +128,10 @@ data class Profile(
     val ownerUid: String? = null,
     val rights: Set<Right> = Right.entries.toSet(),
     val payerId: String? = null,
-    val recordedHere: Set<String>? = null
+    val recordedHere: Set<String>? = null,
+    val plans: List<BudgetPlan> = emptyList(),
+    val schedules: List<Schedule> = emptyList(),
+    val skips: List<Skip> = emptyList()
 ) {
     val activeAccounts = accounts.filterNot { it.archived }
     val activeMembers = members.filterNot { it.archived }
@@ -108,13 +142,15 @@ data class Profile(
     fun budgetUnit(category: Category) = budgetUnits[root(category)] ?: unit
 
     // Keep partial balances in each account's own unit. One missing leg never hides a known one.
-    private class Position(var known: Long, var missing: Int = 0)
+    private class Position(var known: Long, var missing: Int = 0, var estimated: Boolean = false)
     private val positions by lazy {
         val result = accounts.associate { it.id to Position(it.opening) }
         val units = accounts.associate { it.id to it.unit }
         fun post(id: String, entry: Entry, debit: Boolean) {
             val position = result.getValue(id)
-            val amount = entry.amountIn(units.getValue(id))
+            val target = units.getValue(id)
+            val amount = entry.amountIn(target)
+            if (entry.quotes[target]?.estimated == true) position.estimated = true
             if (amount == null) position.missing++
             else position.known = if (debit) Math.subtractExact(position.known, amount)
                 else Math.addExact(position.known, amount)
@@ -132,6 +168,8 @@ data class Profile(
         }
     }
     fun accountBalance(id: String): Long = positions.getValue(id).known
+    fun estimated(id: String): Boolean = positions.getValue(id).estimated
+    fun estimated(unit: MoneyUnit) = accounts.any { it.unit == unit && estimated(it.id) }
     fun pending(id: String): Int = positions.getValue(id).missing
     fun pending(unit: MoneyUnit): Int = accounts.filter { it.unit == unit }.sumOf { pending(it.id) }
 }

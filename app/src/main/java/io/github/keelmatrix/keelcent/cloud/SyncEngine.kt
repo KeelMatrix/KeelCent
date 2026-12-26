@@ -3,6 +3,9 @@ package io.github.keelmatrix.keelcent.cloud
 import androidx.room.withTransaction
 import io.github.keelmatrix.keelcent.data.Profile
 import io.github.keelmatrix.keelcent.data.newId
+import io.github.keelmatrix.keelcent.data.budgetPlanId
+import io.github.keelmatrix.keelcent.data.occurrenceId
+import java.time.LocalDate
 import io.github.keelmatrix.keelcent.storage.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -128,7 +131,7 @@ class SyncEngine(
             } catch (_: IllegalArgumentException) {
                 // Cross-record incompatibilities (e.g. two archives of the last accounts)
                 // must never replace the valid local ledger.
-                conflicts = merge.rows.keys.filterTo(mutableSetOf()) { merge.rows[it] != incoming[it] }
+                conflicts = merge.rows.keys.filterTo(merge.conflicting.toMutableSet()) { merge.rows[it] != incoming[it] }
                 null
             }
             db.withTransaction {
@@ -173,14 +176,21 @@ class SyncEngine(
         val pending = db.journal().pending(id)
         // Each intermediate offline edit is committed separately from the next edit to that
         // entry. Three receipts per transaction fit the rules' cross-document access budget.
-        val take = if (remote.journaled) pending.distinctBy { it.entryId }.take(3) else pending
+        val generated = changes.values.any { it["scheduleId"] != null }
+        val batchSize = if (generated) 2 else 3
+        val take = if (remote.journaled) pending.distinctBy { it.entryId }.take(batchSize) else pending
         val partial = if (remote.journaled) {
             val selected = take.mapTo(mutableSetOf()) { "entries_${it.entryId}" }
             val keys = changes.keys.filter { it.startsWith("entries_") }
-            selected.addAll(keys.filterNot { it in selected }.take(3 - selected.size))
+            selected.addAll(keys.filterNot { it in selected }.take(batchSize - selected.size))
             for (key in keys) if (key !in selected) changes.remove(key)
             take.forEach { changes["entries_${it.entryId}"] = it.afterJson.fields() }
-            keys.any { it !in selected } || take.size != pending.size
+            // A skip checks two other documents. Keep skip-only batches small and
+            // reserve the entire access budget for receipts when posting transactions.
+            val deferred = changes.keys.filter { it.startsWith("skips_") }
+                .drop(if (selected.isEmpty()) 4 else 0)
+            deferred.forEach(changes::remove)
+            keys.any { it !in selected } || take.size != pending.size || deferred.isNotEmpty()
         } else false
         val stamps = prior + changes.fingerprints()
         val uploading = binding.copy(
@@ -234,6 +244,7 @@ class SyncEngine(
     )
 
     suspend fun resolve(conflict: Conflict, keepLocal: Boolean) = writes.withLock {
+        require(!keepLocal || !conflict.committedSlot)
         val id = conflict.profileId
         val head = requireNotNull(remote.heads()[id])
         check(active() && head.generation == conflict.generation)
@@ -256,7 +267,7 @@ class SyncEngine(
                 if (!keepLocal) {
                     if (old == null) combined.remove(key) else combined[key] = old
                 } else if (old != null && key in combined) {
-                    val chosen = combined.getValue(key)
+                    val chosen = combined.getValue(key) + mapOf("createdAt" to old["createdAt"], "createdBy" to old["createdBy"])
                     combined[key] = if (key.startsWith("entries_") && remote.journaled)
                         rebase(id, old, chosen)
                     else chosen + ("revision" to Math.incrementExact(maxOf(old["revision"] as Long, chosen["revision"] as Long)))
@@ -297,7 +308,7 @@ class SyncEngine(
     private fun Snapshot.after(previous: Snapshot): Snapshot {
         if (row.audit.revision > previous.row.audit.revision) return this
         val audit = row.audit.copy(revision = Math.incrementExact(previous.row.audit.revision))
-        return Snapshot(row.copy(audit = audit), accounts, members, categories, entries, budgets, favorites)
+        return Snapshot(row.copy(audit = audit), accounts, members, categories, entries, budgets, favorites, plans, schedules, skips)
     }
 
     /** Full replacement occurs inside Room after validation and revision checks. Never upsert a foreign ID. */
@@ -311,6 +322,9 @@ class SyncEngine(
         }
         dao.putProfile(s.row)
         if (previous != null) {
+            dao.resetSkip(id)
+            dao.resetSchedule(id)
+            dao.resetPlan(id)
             links.resetEntry(id)
             links.resetFavorite(id)
             links.resetBudget(id)
@@ -321,6 +335,9 @@ class SyncEngine(
         s.accounts.forEach { links.addAccount(it) }
         s.members.forEach { links.addMember(it) }
         s.categories.sortedBy { it.parentId != null }.forEach { links.addCategory(it) }
+        s.plans.forEach { dao.addPlan(it) }
+        s.schedules.forEach { dao.addSchedule(it) }
+        s.skips.forEach { dao.addSkip(it) }
         s.entries.forEach { links.addEntry(it) }
         s.budgets.forEach { links.addBudget(it) }
         s.favorites.forEach { links.addFavorite(it) }
@@ -335,14 +352,25 @@ class SyncEngine(
 
 private fun Snapshot.fork(): Snapshot {
     val records = records()
-    val keys = records.values.associate { it.getValue("id") as String to newId() }
+    val keys = records.values.associate { it.getValue("id") as String to newId() }.toMutableMap()
+    for (plan in plans.sortedBy { it.version }) {
+        val series = keys.getValue(plan.seriesId)
+        keys[plan.id] = budgetPlanId(series, plan.version, plan.seriesId == plan.categoryId)
+    }
+    for (entry in entries) if (entry.scheduleId != null) {
+        keys[entry.id] = occurrenceId(keys.getValue(entry.scheduleId), LocalDate.ofEpochDay(checkNotNull(entry.scheduledDay)))
+    }
+    for (skip in skips) {
+        keys[skip.id] = occurrenceId(keys.getValue(skip.scheduleId), LocalDate.ofEpochDay(skip.localDay))
+    }
     val id = keys.getValue(row.id)
-    val refs = setOf("id", "profileId", "parentId", "accountId", "payerId", "toAccountId", "categoryId")
+    val refs = setOf("id", "scheduleId", "seriesId", "profileId", "parentId", "accountId", "payerId", "toAccountId", "categoryId")
     val remapped = records.entries.associate { (key, fields) ->
         val table = key.substringBefore('_')
         val data = fields.mapValues { (column, value) ->
             when {
                 column in refs && value != null -> keys.getValue(value as String)
+                table == "schedules" && column == "paused" -> true
                 table == "profiles" && column == "name" -> "${row.name.take(25)} · ${id.take(8)}"
                 table == "profiles" && column == "deletedAt" -> null
                 else -> value

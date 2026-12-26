@@ -2,7 +2,7 @@ package io.github.keelmatrix.keelcent.cloud
 
 import io.github.keelmatrix.keelcent.storage.*
 
-/** Wire format 1. Keep numeric values as integers through the Android Firestore SDK. */
+/** Wire format 3. Only recurring entries add fields to older row shapes. */
 private fun Audit.fields() = mapOf(
     "createdAt" to createdAt, "createdBy" to createdBy, "updatedAt" to updatedAt,
     "updatedBy" to updatedBy, "revision" to revision, "deletedAt" to deletedAt
@@ -80,6 +80,57 @@ internal fun Snapshot.records(): Records {
             "position" to item.position.toLong()
         ))
     }
+    plans.forEach { item ->
+        result["plans_${item.id}"] = item.audit.fields() + mapOf(
+            "id" to item.id,
+            "profileId" to item.profileId,
+            "seriesId" to item.seriesId,
+            "categoryId" to item.categoryId,
+            "amount" to item.amount,
+            "currency" to item.currency,
+            "scale" to item.scale.toLong(),
+            "period" to item.period,
+            "startDay" to item.startDay,
+            "endDay" to item.endDay,
+            "repeating" to item.repeating,
+            "rollover" to item.rollover,
+            "version" to item.version
+        )
+    }
+    schedules.forEach { item ->
+        result["schedules_${item.id}"] = item.audit.fields() + mapOf(
+            "id" to item.id,
+            "profileId" to item.profileId,
+            "kind" to item.kind,
+            "amount" to item.amount,
+            "currency" to item.currency,
+            "scale" to item.scale.toLong(),
+            "categoryId" to item.categoryId,
+            "accountId" to item.accountId,
+            "payerId" to item.payerId,
+            "localDay" to item.localDay,
+            "nanoOfDay" to item.nanoOfDay,
+            "zone" to item.zone,
+            "note" to item.note,
+            "quotes" to item.quotes,
+            "frequency" to item.frequency,
+            "interval" to item.interval.toLong(),
+            "weekdays" to item.weekdays,
+            "monthDays" to item.monthDays,
+            "endDay" to item.endDay,
+            "countLimit" to item.countLimit?.toLong(),
+            "paused" to item.paused,
+            "effectiveDay" to item.effectiveDay
+        )
+    }
+    skips.forEach { item ->
+        result["skips_${item.id}"] = item.audit.fields() + mapOf(
+            "id" to item.id,
+            "profileId" to item.profileId,
+            "scheduleId" to item.scheduleId,
+            "localDay" to item.localDay
+        )
+    }
     return result
 }
 
@@ -155,6 +206,8 @@ internal fun Records.snapshot(id: String): Snapshot {
             note = r.getValue("note") as String,
             scale = r.int("scale"),
             quotes = r.getValue("quotes") as String,
+            scheduleId = r["scheduleId"] as String?,
+            scheduledDay = r["scheduledDay"] as Long?,
             audit = r.audit()
         )
     }
@@ -178,7 +231,61 @@ internal fun Records.snapshot(id: String): Snapshot {
             audit = r.audit()
         )
     }
-    val result = Snapshot(profiles.single(), accounts, members, categories, entries, budgets, favorites)
+    val plans = rows("plans").map { r ->
+        PlanRow(
+            id = r.getValue("id") as String,
+            profileId = r.getValue("profileId") as String,
+            seriesId = r.getValue("seriesId") as String,
+            categoryId = r.getValue("categoryId") as String?,
+            amount = r.getValue("amount") as Long,
+            currency = r.getValue("currency") as String,
+            scale = r.int("scale"),
+            period = r.getValue("period") as String,
+            startDay = r.getValue("startDay") as Long,
+            endDay = r.getValue("endDay") as Long,
+            repeating = r.getValue("repeating") as Boolean,
+            rollover = r.getValue("rollover") as Boolean,
+            version = r.getValue("version") as Long,
+            audit = r.audit()
+        )
+    }
+    val schedules = rows("schedules").map { r ->
+        ScheduleRow(
+            id = r.getValue("id") as String,
+            profileId = r.getValue("profileId") as String,
+            kind = r.getValue("kind") as String,
+            amount = r.getValue("amount") as Long,
+            currency = r.getValue("currency") as String,
+            scale = r.int("scale"),
+            categoryId = r.getValue("categoryId") as String,
+            accountId = r.getValue("accountId") as String,
+            payerId = r.getValue("payerId") as String,
+            localDay = r.getValue("localDay") as Long,
+            nanoOfDay = r.getValue("nanoOfDay") as Long,
+            zone = r.getValue("zone") as String,
+            note = r.getValue("note") as String,
+            quotes = r.getValue("quotes") as String,
+            frequency = r.getValue("frequency") as String,
+            interval = r.int("interval"),
+            weekdays = r.getValue("weekdays") as String,
+            monthDays = r.getValue("monthDays") as String,
+            endDay = r.getValue("endDay") as Long?,
+            countLimit = (r["countLimit"] as Long?)?.let(Math::toIntExact),
+            paused = r.getValue("paused") as Boolean,
+            effectiveDay = r.getValue("effectiveDay") as Long,
+            audit = r.audit()
+        )
+    }
+    val skips = rows("skips").map { r ->
+        SkipRow(
+            id = r.getValue("id") as String,
+            profileId = r.getValue("profileId") as String,
+            scheduleId = r.getValue("scheduleId") as String,
+            localDay = r.getValue("localDay") as Long,
+            audit = r.audit()
+        )
+    }
+    val result = Snapshot(profiles.single(), accounts, members, categories, entries, budgets, favorites, plans, schedules, skips)
     require(result.records() == this)
     result.domain()
     return result
@@ -200,4 +307,4 @@ internal fun EntryRow.fields(): Fields = this.audit.fields() + mapOf(
     "note" to this.note,
     "scale" to this.scale.toLong(),
     "quotes" to this.quotes
-)
+) + if (scheduleId == null) emptyMap() else mapOf("scheduleId" to scheduleId, "scheduledDay" to scheduledDay)

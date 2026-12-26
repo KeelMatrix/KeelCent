@@ -53,10 +53,12 @@ object Finance {
         }
         require(activeCategories.any { it.kind == Kind.EXPENSE } && activeCategories.any { it.kind == Kind.INCOME })
         require(favorites.distinct().size == favorites.size && favorites.all { groups[it.id] == it })
+        validatePlans()
+        validateSchedules()
         require(budgetUnits.keys == budgets.keys)
         val limits = mutableMapOf<MoneyUnit, Long>()
         budgets.forEach { (c, amount) ->
-            require(c.kind == Kind.EXPENSE && c.parentId == null && !c.archived && groups[c.id] == c)
+            require(c.kind == Kind.EXPENSE && c.parentId == null && groups[c.id] == c)
             val target = budgetUnits.getValue(c)
             require(amount in 1..target.maximum)
             limits[target] = Math.addExact(limits[target] ?: 0, amount)
@@ -87,7 +89,11 @@ object Finance {
             count(item.unit, item.amount)
             for ((target, quote) in item.quotes) {
                 require(target != item.unit && quote.amount in 1..target.maximum)
-                quote.rate?.let { require(Quote.fromRate(item.amount, item.unit, target, it) == quote) }
+                quote.effectiveDate?.let { require(!it.isAfter(item.date) && !it.isBefore(item.date.minusDays(7))) }
+                quote.rate?.let {
+                    require(Quote.fromRate(item.amount, item.unit, target, it) ==
+                        quote.copy(source = null, effectiveDate = null))
+                }
                 count(target, quote.amount)
             }
         }
@@ -102,7 +108,8 @@ object Finance {
         require(draft.memberId == old?.memberId || p.activeMembers.any { it.id == draft.memberId })
         require(draft.category == old?.category || draft.category == Category.TRANSFER ||
             draft.category in p.activeCategories)
-        val saved = draft.copy(id = old?.id ?: newId(), revision = Math.incrementExact(draft.revision))
+        val saved = draft.copy(id = old?.id ?: newId(), revision = Math.incrementExact(draft.revision),
+            scheduleId = old?.scheduleId, scheduledDate = old?.scheduledDate)
         return validate(p.copy(entries = (p.entries.filterNot { it.id == saved.id } + saved).sortedWith(newestFirst)))
     }
 
@@ -113,7 +120,8 @@ object Finance {
             else p.copy(entries = (p.entries + changed).sortedWith(newestFirst), trash = p.trash - entry))
     }
 
-    fun category(p: Profile, value: Category): Profile {
+    fun category(p: Profile, value: Category, today: java.time.LocalDate = java.time.LocalDate.now()): Profile {
+        if (value.archived) require(!p.blocksBudgetArchive(value, today))
         val old = p.categories.find { it.id == value.id }
         if (old == null) require(value.id.isEmpty())
         else require(value.parentId == old.parentId && value.kind == old.kind)
@@ -126,6 +134,7 @@ object Finance {
             budgets = p.budgets.mapKeys { update(it.key) },
             budgetUnits = p.budgetUnits.mapKeys { update(it.key) },
             favorites = p.favorites.map(::update),
+            schedules = p.schedules.map { it.copy(template = entry(it.template)) },
             entries = p.entries.map(::entry), trash = p.trash.map(::entry)
         ))
     }

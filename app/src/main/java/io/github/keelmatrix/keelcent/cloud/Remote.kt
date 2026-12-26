@@ -21,7 +21,16 @@ interface Remote {
 }
 
 data class Conflict(val profileId: String, val local: Profile, val remote: Profile, val generation: Long,
-    val keys: Set<String> = emptySet(), val shared: Boolean = false)
+    val keys: Set<String> = emptySet(), val shared: Boolean = false) {
+    val committedSlot: Boolean get() = keys.any { key ->
+        val id = key.substringAfter('_')
+        when (key.substringBefore('_')) {
+            "skips" -> remote.entries.any { it.id == id } || remote.trash.any { it.id == id }
+            "entries" -> remote.skips.any { it.id == id }
+            else -> false
+        }
+    }
+}
 
 data class CloudStatus(
     val email: String? = null, val admin: Boolean = false, val enabled: Boolean = true,

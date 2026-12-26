@@ -7,8 +7,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [IdentityRow::class, ActorRow::class, ProfileRow::class, MemberRow::class,
-        AccountRow::class, CategoryRow::class, EntryRow::class, BudgetRow::class, FavoriteRow::class, Binding::class, LedgerEvent::class],
-    version = 5, exportSchema = true
+        AccountRow::class, CategoryRow::class, EntryRow::class, BudgetRow::class, FavoriteRow::class,
+        Binding::class, LedgerEvent::class, ScheduleRow::class, SkipRow::class, PlanRow::class],
+    version = 6, exportSchema = true
 )
 abstract class KeelDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
@@ -20,7 +21,7 @@ abstract class KeelDatabase : RoomDatabase() {
 
         fun open(context: Context, name: String): KeelDatabase =
             Room.databaseBuilder(context.applicationContext, KeelDatabase::class.java, name)
-                .addMigrations(chronologyIndex, multiCurrency, syncMigration, collaborationMigration)
+                .addMigrations(chronologyIndex, multiCurrency, syncMigration, collaborationMigration, planningMigration)
                 .build()
 
         private val chronologyIndex = object : Migration(1, 2) {
@@ -57,6 +58,30 @@ abstract class KeelDatabase : RoomDatabase() {
 
 @Dao
 interface LedgerDao {
+
+    @Query("""SELECT DISTINCT s.profileId FROM schedules s
+        JOIN profiles p ON p.id=s.profileId LEFT JOIN bindings b ON p.id=b.profileId
+        WHERE b.uid IS :uid AND IFNULL(b.blocked,0)=0 AND p.deletedAt IS NULL
+        AND s.deletedAt IS NULL AND s.paused=0""")
+    suspend fun scheduledProfiles(uid: String?): List<String>
+
+    @Query("SELECT * FROM plans WHERE profileId = :id ORDER BY rowid")
+    suspend fun plans(id: String): List<PlanRow>
+    @Upsert suspend fun putPlan(row: PlanRow)
+    @Insert suspend fun addPlan(row: PlanRow)
+    @Query("DELETE FROM plans WHERE profileId=:id") suspend fun resetPlan(id: String)
+
+    @Query("SELECT * FROM schedules WHERE profileId = :id ORDER BY rowid")
+    suspend fun schedules(id: String): List<ScheduleRow>
+    @Upsert suspend fun putSchedule(row: ScheduleRow)
+    @Insert suspend fun addSchedule(row: ScheduleRow)
+    @Query("DELETE FROM schedules WHERE profileId=:id") suspend fun resetSchedule(id: String)
+
+    @Query("SELECT * FROM skips WHERE profileId = :id ORDER BY rowid")
+    suspend fun skips(id: String): List<SkipRow>
+    @Insert suspend fun putSkip(row: SkipRow)
+    @Insert suspend fun addSkip(row: SkipRow)
+    @Query("DELETE FROM skips WHERE profileId=:id") suspend fun resetSkip(id: String)
     @Query("SELECT identityId FROM local_actor WHERE slot = 1")
     suspend fun actor(): String?
 

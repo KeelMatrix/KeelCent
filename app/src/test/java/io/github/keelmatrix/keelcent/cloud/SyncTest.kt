@@ -114,6 +114,81 @@ class SyncTest {
         return origin.id
     }
 
+    private suspend fun scheduledPair(): Pair<String, Schedule> {
+        remote.journaled = true
+        val id = paired()
+        val draft = a.profile(id).entries.single().copy(id = "", revision = 0, date = LocalDate.of(2024, 1, 31))
+        val series = a.update(id, Change.Schedule(Schedule("", draft, Frequency.MONTHLY, count = 3))).schedules.single()
+        a.sync()
+        b.sync()
+        return id to series
+    }
+
+    @Test
+    fun simultaneousCatchUpConvergesWithSingleReceiptsAndDoesNotUndoDeletion() = runBlocking(Dispatchers.IO) {
+        val (id, series) = scheduledPair()
+        val horizon = java.time.Instant.parse("2024-04-01T00:00:00Z")
+        assertEquals(3, a.signedIn.postDue(horizon))
+        assertEquals(3, b.signedIn.postDue(horizon))
+        a.sync()
+        val posted = a.profile(id).entries.single { it.scheduledDate == series.template.date }
+        a.update(id, Change.Trash(posted, true))
+        a.sync()
+        val before = remote.heads()
+        b.restart()
+        b.sync()
+        assertEquals(before, remote.heads())
+        assertTrue(b.db.journal().pending(id).isEmpty())
+        assertEquals(0, b.signedIn.postDue(horizon))
+        val p = b.profile(id)
+        assertEquals(posted.id, p.trash.single().id)
+        assertEquals(7_750L, p.accountBalance(p.accounts.single().id))
+        for (item in p.entries + p.trash) {
+            val history = b.db.journal().history(id, item.id).first()
+            assertEquals(1, history.count { it.generation > 0 && it.beforeJson == null })
+        }
+    }
+
+    @Test
+    fun concurrentSkipAndPostingRequireReviewAndRetainTheCommittedSlot() = runBlocking(Dispatchers.IO) {
+        val (id, series) = scheduledPair()
+        val day = series.template.date
+        a.update(id, Change.Skip(series.id, day))
+        b.update(id, Change.Post(series.id, day))
+        a.sync()
+        val conflict = b.engine.sync().single()
+        assertTrue(conflict.committedSlot)
+        assertEquals(1, b.db.journal().pending(id).size)
+        assertTrue(runCatching { b.engine.resolve(conflict, true) }.isFailure)
+        b.engine.resolve(conflict, false)
+        b.sync()
+        val p = b.profile(id)
+        assertEquals(1, p.entries.size)
+        assertEquals(day, p.skips.single().date)
+        assertEquals(0, b.signedIn.postDue(series.instant(day)))
+        assertTrue(b.db.journal().pending(id).isEmpty())
+    }
+
+    @Test
+    fun scheduleEditsRequireAChoiceAndEstimatesRemainDatedAfterRestart() = runBlocking(Dispatchers.IO) {
+        val (id, series) = scheduledPair()
+        a.update(id, Change.Schedule(series.copy(paused = true)))
+        b.update(id, Change.Schedule(series.copy(deleted = true)))
+        val entry = b.profile(id).entries.single()
+        val estimate = Quote(750L, "1.2", Quote.FRANKFURTER, entry.date.minusDays(1))
+        b.update(id, Change.Save(entry.copy(quotes = mapOf(MoneyUnit.USD to estimate))))
+        a.sync()
+        val conflict = b.engine.sync().single()
+        assertEquals(setOf("schedules_" + series.id), conflict.keys)
+        b.engine.resolve(conflict, false)
+        b.sync()
+        a.restart()
+        a.sync()
+        val latest = a.profile(id)
+        assertTrue(latest.schedules.single().paused)
+        assertEquals(estimate, latest.entries.single().quotes[MoneyUnit.USD])
+    }
+
     @Test
     fun associationAndVisibility() = runBlocking(Dispatchers.IO) {
         val local = localExpense()
@@ -387,6 +462,93 @@ class SyncTest {
             assertEquals(1_450L, totals.spent)
             assertTrue(device.db.journal().pending(id).isEmpty())
         }
+    }
+
+    @Test
+    fun concurrentBudgetsMergeWithoutDuplicatingSpendingOrResettingCurrency() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val id = paired()
+        val expense = a.profile(id).entries.single()
+        val month = YearMonth.from(expense.date)
+        val overallId = newId()
+        val categoryId = newId()
+        val overall = BudgetPlan(overallId, overallId, null, 1_500L, MoneyUnit.EUR, BudgetPeriod.MONTHLY,
+            month.atDay(1), month.atEndOfMonth(), repeating = true, rollover = true)
+        val category = BudgetPlan(categoryId, categoryId, expense.category.id, 900L, MoneyUnit.USD,
+            BudgetPeriod.CUSTOM, expense.date.minusDays(1), expense.date.plusDays(3), false, false)
+        a.update(id, Change.Plan(overall))
+        b.update(id, Change.Plan(category))
+        a.sync()
+        b.restart()
+        b.sync()
+        a.sync()
+        val settled = remote.heads()
+        b.restart()
+        b.sync()
+        assertEquals(settled, remote.heads())
+        for (device in listOf(a, b)) {
+            val profile = device.profile(id)
+            assertEquals(setOf(overall, category), profile.plans.toSet())
+            assertEquals(2, profile.plans.size)
+            val results = profile.budgetResults(expense.date).associateBy { it.plan.id }
+            assertEquals(625L, results.getValue(overallId).spent)
+            assertEquals(750L, results.getValue(categoryId).spent)
+            val next = profile.budgetResults(month.plusMonths(1).atDay(1)).single()
+            assertEquals(875L.toBigInteger(), next.carry)
+            assertEquals(750L, profile.monthSummary(month).spent)
+            assertEquals(9_250L, profile.balances.getValue(MoneyUnit.USD))
+            assertEquals(profile.revision, device.db.sync().binding(id)?.acknowledged)
+        }
+    }
+
+    @Test
+    fun sameBudgetRevisionConflictsAndRemoteChoiceKeepsPrivateOwnerHistory() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val id = paired()
+        val expense = a.profile(id).entries.single()
+        val month = YearMonth.from(expense.date)
+        val next = month.plusMonths(1).atDay(1)
+        val series = newId()
+        val first = BudgetPlan(series, series, expense.category.id, 1_000L, MoneyUnit.USD,
+            BudgetPeriod.MONTHLY, month.atDay(1), month.atEndOfMonth(), true, true)
+        a.update(id, Change.Plan(first))
+        a.sync()
+        b.sync()
+        val remoteEdit = first.replace(next, 1_250L, MoneyUnit.USD, true, true)
+        val localEdit = first.replace(next, 950L, MoneyUnit.EUR, true, false)
+        assertEquals(remoteEdit.id, localEdit.id)
+        assertEquals(2L, localEdit.revision)
+        a.update(id, Change.Plan(remoteEdit))
+        b.update(id, Change.Plan(localEdit))
+        a.sync()
+        b.restart()
+        val conflict = b.engine.sync().single()
+        assertEquals(setOf("plans_" + localEdit.id), conflict.keys)
+        assertEquals(remoteEdit, conflict.remote.budgetResults(next).single().plan)
+        assertEquals(localEdit, conflict.local.budgetResults(next).single().plan)
+        b.engine.resolve(conflict, keepLocal = false)
+        b.restart()
+        b.sync()
+        a.sync()
+        for (device in listOf(a, b)) {
+            val profile = device.profile(id)
+            assertEquals(first, profile.budgetResults(expense.date).single().plan)
+            assertEquals(remoteEdit, profile.budgetResults(next).single().plan)
+            assertEquals(250L.toBigInteger(), profile.budgetResults(next).single().carry)
+        }
+        val recovery = b.signedIn.profiles.first().single { it.id != id }
+        val recovered = recovery.budgetResults(next).single().plan
+        assertEquals(2, recovery.plans.size)
+        assertEquals(950L, recovered.amount)
+        assertEquals(MoneyUnit.EUR, recovered.unit)
+        assertNotEquals(series, recovered.seriesId)
+        assertEquals(recovery.entries.single().category.id, recovered.categoryId)
+        assertEquals(budgetPlanId(recovered.seriesId, 2L, false), recovered.id)
+        assertEquals(750L, recovery.budgetResults(expense.date).single().spent)
+        assertFalse(checkNotNull(b.db.sync().binding(recovery.id)).linked)
+        assertTrue(b.other.profiles.first().isEmpty())
+        assertTrue(b.local.profiles.first().isEmpty())
+        assertEquals(setOf(id), remote.heads().keys)
     }
 
     @Test

@@ -84,7 +84,11 @@ fun Profile.can(change: Change): Boolean {
     return when (change) {
         is Change.Wallet, is Change.ArchiveWallet -> Right.ACCOUNTS
         is Change.Group, is Change.Favorite -> Right.CATEGORIES
-        is Change.Budget -> Right.BUDGETS
+        is Change.Budget, is Change.Plan -> Right.BUDGETS
+        is Change.Skip -> Right.RECURRING
+        is Change.Schedule -> return Right.RECURRING in rights &&
+            (change.schedule.id.isNotEmpty() || Right.CREATE in rights)
+        is Change.Post -> return Right.RECURRING in rights && Right.CREATE in rights
         is Change.Delete -> return false
         is Change.Rename, is Change.Currency, is Change.Payer, is Change.ArchivePayer -> Right.SETTINGS
         is Change.Save -> when {

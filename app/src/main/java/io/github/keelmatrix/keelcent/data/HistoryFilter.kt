@@ -1,6 +1,7 @@
 package io.github.keelmatrix.keelcent.data
 
 import java.io.Serializable
+import java.time.LocalDate
 import java.time.YearMonth
 
 /** Group each expense exactly once, including those recorded against archived categories. */
@@ -14,7 +15,9 @@ data class MonthSummary(
     val missingExpenses: Int,
     val spendingByUnit: Map<MoneyUnit, Long>,
     val incomeByUnit: Map<MoneyUnit, Long>,
-    val missingCategories: Map<Category, Int>
+    val missingCategories: Map<Category, Int>,
+    val estimatedIncome: Boolean = false,
+    val estimatedExpenses: Boolean = false
 )
 
 fun Profile.monthSummary(month: YearMonth, unit: MoneyUnit = this.unit): MonthSummary {
@@ -30,7 +33,8 @@ fun Profile.monthSummary(month: YearMonth, unit: MoneyUnit = this.unit): MonthSu
         known.groupBy { it.memberId }.mapValues { it.value.total(Kind.EXPENSE, unit) },
         income.count { it.amountIn(unit) == null }, expenses.size - known.size,
         originals(expenses), originals(income),
-        expenses.filter { it.amountIn(unit) == null }.groupingBy { root(it.category) }.eachCount()
+        expenses.filter { it.amountIn(unit) == null }.groupingBy { root(it.category) }.eachCount(),
+        income.any { it.quotes[unit]?.estimated == true }, expenses.any { it.quotes[unit]?.estimated == true }
     )
 }
 
@@ -44,7 +48,9 @@ data class HistoryFilter(
     val memberId: String? = null,
     val unit: MoneyUnit? = null,
     val originalUnit: MoneyUnit? = null,
-    val missingIn: MoneyUnit? = null
+    val missingIn: MoneyUnit? = null,
+    val from: LocalDate? = null,
+    val through: LocalDate? = null
 ) : Serializable {
     fun entries(
         profile: Profile,
@@ -56,6 +62,7 @@ data class HistoryFilter(
         val accounts = profile.accounts.associate { it.id to it.name.searchText() }
         val members = profile.members.associate { it.id to it.name.searchText() }
         return profile.entries.filter { entry ->
+            if (from != null && entry.date < from || through != null && entry.date > through) return@filter false
             if (month != null && YearMonth.from(entry.date) != month) return@filter false
             if (kind != null && entry.kind != kind) return@filter false
             // Match the stable ID even after a rename or an appearance change.

@@ -46,6 +46,45 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
         }
     }
 
+    /** Re-read each schedule and the last confirmed grant inside the same writer transaction.
+     * Each catch-up batch commits its rows, revision and immutable-event queue together. */
+    suspend fun postDue(now: java.time.Instant, active: () -> Boolean = { true }): Int {
+        var total = 0
+        for (id in dao.scheduledProfiles(uid)) {
+            do {
+                val count = db.withTransaction {
+                    if (!active()) return@withTransaction 0
+                    val binding = db.sync().binding(id)
+                    if (binding?.uid != uid || binding?.blocked == true || binding?.conflictAt != null)
+                        return@withTransaction 0
+                    val row = db.sync().profile(id) ?: return@withTransaction 0
+                    val snapshot = dao.read(row)
+                    val p = scoped(snapshot.domain(), binding)
+                    val pending = p.due(now, 128)
+                    if (pending.isEmpty()) return@withTransaction 0
+                    val schedules = p.schedules.associateBy { it.id }
+                    val additions = pending.map {
+                        require(p.can(it))
+                        schedules.getValue(it.scheduleId).posting(it.date)
+                    }
+                    val next = Finance.validate(p.copy(entries = (p.entries + additions).sortedWith(newestFirst),
+                        revision = Math.incrementExact(p.revision)))
+                    val actor = actor()
+                    Writer(dao, actor).persist(snapshot, next)
+                    val ids = additions.mapTo(hashSetOf()) { it.id }
+                    for (entry in dao.entries(id)) if (entry.id in ids) {
+                        db.journal().add(LedgerEvent(newId(), id, entry.id, uid ?: actor, label,
+                            entry.audit.updatedAt, null, entry.fields().json(), if (binding?.linked == true) 0 else -1))
+                    }
+                    check(active())
+                    additions.size
+                }
+                total += count
+            } while (count == 128)
+        }
+        return total
+    }
+
     private suspend fun actor(): String {
         val current = if (uid == null) dao.actor() else dao.authenticated(uid)
         if (current != null) return current
@@ -65,7 +104,10 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
             profile.id
         }
 
-    override suspend fun change(expected: Profile, change: Change) {
+    override suspend fun change(expected: Profile, change: Change) =
+        changeAt(expected, change, java.time.Instant.now())
+
+    internal suspend fun changeAt(expected: Profile, change: Change, now: java.time.Instant) {
         db.withTransaction {
             val rows = db.sync().visible(uid)
             val row = rows.single { it.id == expected.id }
@@ -74,11 +116,11 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
             val binding = db.sync().binding(row.id)
             val profile = scoped(persisted.domain(), binding)
             require(profile.can(change))
-            val next = profile.applyChange(change)
+            val next = profile.applyChange(change, now)
             if (change is Change.Rename) require(rows.none { it.id != next.id && it.name.equals(next.name.en, true) })
             val actor = actor()
-            Writer(dao, actor()).persist(persisted, next)
-            if (change is Change.Save || change is Change.Trash) {
+            Writer(dao, actor).persist(persisted, next)
+            if (change is Change.Save || change is Change.Trash || change is Change.Post) {
                 val old = persisted.entries.associateBy { it.id }
                 val entry = dao.entries(row.id).single { old[it.id]?.audit?.revision != it.audit.revision }
                 db.journal().add(LedgerEvent(newId(), row.id, entry.id, uid ?: actor, label,
@@ -89,31 +131,18 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
     }
 }
 
-// Target ISO code, scale, exact minor amount and optional decimal rate. The three separators
-// cannot appear in a validated field. Keep conversion data atomic with its original entry.
-private fun Entry.encodeQuotes(): String = quotes.entries.sortedBy { it.key.name }.joinToString(";") { (u, q) ->
-    "${u.name}:${u.scale}:${q.amount}:${q.rate.orEmpty()}"
-}
-
-private fun EntryRow.decodeQuotes(): Map<MoneyUnit, Quote> = buildMap {
-    if (quotes.isEmpty()) return@buildMap
-    for (record in quotes.split(';')) {
-        val fields = record.split(':')
-        require(fields.size == 4)
-        val unit = MoneyUnit.valueOf(fields[0], fields[1].toInt())
-        require(unit !in this)
-        put(unit, Quote(fields[2].toLong(), fields[3].ifEmpty { null }))
-    }
-}
+private fun String.days() = if (isBlank()) emptySet() else split(',').map(String::toInt).toSet()
 
 internal suspend fun LedgerDao.read(row: ProfileRow) = Snapshot(
-    row, accounts(row.id), members(row.id), categories(row.id), entries(row.id), budgets(row.id), favorites(row.id)
+    row, accounts(row.id), members(row.id), categories(row.id), entries(row.id), budgets(row.id), favorites(row.id),
+    plans(row.id), schedules(row.id), skips(row.id)
 )
 
 internal class Snapshot(
     val row: ProfileRow, val accounts: List<AccountRow>, val members: List<MemberRow>,
     val categories: List<CategoryRow>, val entries: List<EntryRow>, val budgets: List<BudgetRow>,
-    val favorites: List<FavoriteRow>
+    val favorites: List<FavoriteRow>, val plans: List<PlanRow> = emptyList(),
+    val schedules: List<ScheduleRow> = emptyList(), val skips: List<SkipRow> = emptyList()
 ) {
     fun domain(): Profile {
         val groups = categories.associate { c ->
@@ -125,7 +154,8 @@ internal class Snapshot(
                 e.categoryId?.let(groups::getValue) ?: Category.TRANSFER,
                 e.accountId, e.toAccountId, e.payerId, LocalDate.ofEpochDay(e.localDay),
                 LocalName(e.note), LocalTime.ofNanoOfDay(e.nanoOfDay), e.zone, e.audit.revision,
-                MoneyUnit.valueOf(e.currency, e.scale), e.decodeQuotes())
+                MoneyUnit.valueOf(e.currency, e.scale), Quote.decode(e.quotes), e.scheduleId,
+                e.scheduledDay?.let(LocalDate::ofEpochDay))
         }
         val (active, deleted) = entries.partition { it.audit.deletedAt == null }
         return Finance.validate(Profile(
@@ -144,7 +174,23 @@ internal class Snapshot(
             row.audit.revision, row.audit.deletedAt != null,
             budgets.filter { it.audit.deletedAt == null }.associate {
                 groups.getValue(it.categoryId) to MoneyUnit.valueOf(it.currency, it.scale)
-            }
+            },
+            plans = plans.map { plan ->
+                BudgetPlan(plan.id, plan.seriesId, plan.categoryId, plan.amount, MoneyUnit.valueOf(plan.currency, plan.scale),
+                    BudgetPeriod.valueOf(plan.period), LocalDate.ofEpochDay(plan.startDay),
+                    LocalDate.ofEpochDay(plan.endDay), plan.repeating, plan.rollover, plan.version)
+            },
+            schedules = schedules.map { schedule ->
+                with(schedule) {
+                    val draft = Entry("", Kind.valueOf(kind), amount, groups.getValue(categoryId),
+                        accountId, null, payerId, LocalDate.ofEpochDay(localDay), LocalName(note),
+                        LocalTime.ofNanoOfDay(nanoOfDay), zone, 0, MoneyUnit.valueOf(currency, scale), Quote.decode(quotes))
+                    Schedule(id, draft, Frequency.valueOf(frequency), interval, weekdays.days(), monthDays.days(),
+                        endDay?.let(LocalDate::ofEpochDay), countLimit, paused, audit.deletedAt != null,
+                        LocalDate.ofEpochDay(effectiveDay), audit.revision)
+                }
+            },
+            skips = skips.map { Skip(it.id, it.scheduleId, LocalDate.ofEpochDay(it.localDay)) }
         ))
     }
 }
@@ -193,6 +239,32 @@ private class Writer(private val dao: LedgerDao, private val actor: String) {
                     c.tint.name, stamp(c.archived, old?.archivedAt), it)
             }
         }
+        val plans = previous?.plans.orEmpty().associateBy { it.id }
+        for (plan in p.plans) {
+            val old = plans[plan.id]
+            save(old, old?.audit, dao::putPlan) {
+                PlanRow(plan.id, p.id, plan.seriesId, plan.categoryId, plan.amount, plan.unit.name, plan.unit.scale,
+                    plan.period.name, plan.start.toEpochDay(), plan.end.toEpochDay(), plan.repeating, plan.rollover,
+                    plan.revision, it)
+            }
+        }
+        val schedules = previous?.schedules.orEmpty().associateBy { it.id }
+        for (s in p.schedules) {
+            val old = schedules[s.id]
+            if (s.revision == old?.audit?.revision) continue
+            val e = s.template
+            val meta = audit(old?.audit, s.deleted)
+            check(meta.revision == s.revision)
+            dao.putSchedule(ScheduleRow(s.id, p.id, e.kind.name, e.amount, e.unit.name, e.unit.scale,
+                e.category.id, e.accountId, e.memberId, e.date.toEpochDay(), e.time.toNanoOfDay(),
+                e.zone, e.note.en, Quote.encode(e.quotes), s.frequency.name, s.interval,
+                s.weekdays.sorted().joinToString(","), s.monthDays.sorted().joinToString(","),
+                s.end?.toEpochDay(), s.count, s.paused, s.effective.toEpochDay(), meta))
+        }
+        val skips = previous?.skips.orEmpty().mapTo(hashSetOf()) { it.id }
+        for (skip in p.skips) if (skip.id !in skips) {
+            dao.putSkip(SkipRow(skip.id, p.id, skip.scheduleId, skip.date.toEpochDay(), audit(null)))
+        }
         val entries = previous?.entries.orEmpty().associateBy { it.id }
         for ((deleted, list) in listOf(false to p.entries, true to p.trash)) {
             for (e in list) {
@@ -202,7 +274,7 @@ private class Writer(private val dao: LedgerDao, private val actor: String) {
                 dao.putEntry(EntryRow(e.id, p.id, e.kind.name, e.amount, e.unit.name,
                     e.category.id.takeUnless { e.kind == Kind.TRANSFER }, e.accountId, e.toAccountId, e.memberId,
                     e.date.toEpochDay(), e.time.toNanoOfDay(), e.zone, e.note.en, audit(old?.audit, deleted),
-                    e.unit.scale, e.encodeQuotes()))
+                    e.unit.scale, Quote.encode(e.quotes), e.scheduleId, e.scheduledDate?.toEpochDay()))
             }
         }
         val budgets = previous?.budgets.orEmpty().associateBy { it.categoryId }

@@ -15,6 +15,8 @@ import com.google.firebase.firestore.MemoryCacheSettings
 import com.google.firebase.firestore.Source
 import io.github.keelmatrix.keelcent.BuildConfig
 import io.github.keelmatrix.keelcent.data.*
+import io.github.keelmatrix.keelcent.portability.*
+import java.io.ByteArrayOutputStream
 import io.github.keelmatrix.keelcent.storage.*
 import io.github.keelmatrix.keelcent.ui.QR_SIDE
 import io.github.keelmatrix.keelcent.ui.decodeInvitationPixels
@@ -48,15 +50,15 @@ class DeviceSharingTest {
         val id = args.getString("id")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val owner = when (phase) {
-            "plan", "dueOwner", "convergeOwner", "finishOwner", "seed", "invite", "qr", "grant", "parallel", "clash", "downgrade", "remove" -> true
-            "loadPlan", "dueMember", "convergeMember", "finishMember", "recipient", "accept", "acceptQr", "offline", "resume", "resolve", "pending", "denied" -> false
+            "allowExport", "revokeExport", "endExport", "plan", "dueOwner", "convergeOwner", "finishOwner", "seed", "invite", "qr", "grant", "parallel", "clash", "downgrade", "remove" -> true
+            "export", "refuseExport", "loadPlan", "dueMember", "convergeMember", "finishMember", "recipient", "accept", "acceptQr", "offline", "resume", "resolve", "pending", "denied" -> false
             else -> error("Unknown sharing phase")
         }
         val variant = if (owner) "debug" else "debug2"
         require(BuildConfig.DEBUG && BuildConfig.CLOUD_CONFIGURED)
         require(context.packageName == "io.github.keelmatrix.keelcent.$variant")
         require(context.packageName == BuildConfig.APPLICATION_ID)
-        require(fixture.matches(Regex("M[56]-validation-[0-9a-f]{16}")))
+        require(fixture.matches(Regex("M[569]-validation-[0-9a-f]{16}")))
         require(project.matches(Regex("[a-z][a-z0-9-]*-dev(-[a-z0-9-]+)?")))
         require(FirebaseApp.getInstance().options.projectId == project)
         if (phase == "seed") require(id == null) else require(id != null && UUID.fromString(id).toString() == id)
@@ -274,6 +276,21 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
 
     private suspend fun ownerPhase(phase: String) {
         when (phase) {
+            "allowExport" -> {
+                val viewer = participant()
+                check(fixture.startsWith("M9-") && viewer.rights == setOf(Right.VIEW))
+                sharing.permissions(viewer, setOf(Right.VIEW, Right.EXPORT))
+                check(outgoing.delete())
+            }
+            "revokeExport" -> {
+                val viewer = participant()
+                check(fixture.startsWith("M9-") && Right.EXPORT in viewer.rights)
+                sharing.permissions(viewer, setOf(Right.VIEW))
+            }
+            "endExport" -> {
+                check(fixture.startsWith("M9-"))
+                sharing.remove(participant())
+            }
             "plan" -> publishPlan()
             "dueOwner" -> processDue()
             "convergeOwner" -> converge()
@@ -349,6 +366,36 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
 
     private suspend fun memberPhase(phase: String, member: Participant) {
         when (phase) {
+            "export", "refuseExport" -> {
+                check(fixture.startsWith("M9-"))
+                val revoked = phase == "refuseExport"
+                if (!revoked) sync()
+                check((Right.EXPORT in member.rights) != revoked)
+                // Deliberately keep the cached grant until after the server preflight.
+                val p = profile()
+                check(p.mayExport())
+                var verified = false
+                val gate = PortableStore(db, uid, p, { auth.currentUser?.uid == uid }) { link ->
+                    verified = true
+                    sharing.exportAllowed(member.owner, pid, link.grantVersion, link.generation)
+                }
+                for (format in listOf(null, ExportFormat.JSON)) {
+                    val out = ByteArrayOutputStream()
+                    val result = runCatching { gate.write(out, HistoryFilter(), format) }
+                    if (revoked) check(result.exceptionOrNull() is FileBlocked && out.size() == 0)
+                    else {
+                        result.getOrThrow()
+                        check(out.size() > 0)
+                        if (format == null) check(BackupJson.read(out.toByteArray().inputStream()).snapshot.entries.size == 1)
+                    }
+                    check(verified)
+                    verified = false
+                }
+                if (revoked) {
+                    sync()
+                    check(!profile().mayExport())
+                }
+            }
             "loadPlan" -> {
                 sync()
                 check(Right.RECURRING in profile().rights && profile().skips.size == 1)

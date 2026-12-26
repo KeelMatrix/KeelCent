@@ -61,6 +61,52 @@ class FileScreenTest {
         }
     }
 
+    /** Launch only system activities with generated data. Never query recent files or choose a recipient. */
+    @Test fun systemDocuments() {
+        assumeTrue(args.getString("systemDocuments") == "true")
+        require(context.packageName.endsWith(".debug") || context.packageName.endsWith(".debug2"))
+        val activity = host()
+        val auto = runner.uiAutomation
+        val directory = File(context.cacheDir, "invitation-qr").apply { mkdirs() }
+        val fixture = File.createTempFile("qa-", ".json", directory)
+        fun launch(intent: Intent, chooser: Boolean) {
+            val returned = CountDownLatch(1)
+            val result = java.util.concurrent.atomic.AtomicInteger(1)
+            val launcher = activity.activityResultRegistry.register(UUID.randomUUID().toString(),
+                androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
+                result.set(it.resultCode)
+                returned.countDown()
+            }
+            runner.runOnMainSync { launcher.launch(intent) }
+            fun systemWindow(): Boolean {
+                val name = auto.rootInActiveWindow?.packageName?.toString() ?: return false
+                return if (chooser) name in setOf("android", "com.android.intentresolver", "com.google.android.intentresolver")
+                else name in setOf("com.android.documentsui", "com.google.android.documentsui")
+            }
+            check((1..75).any { Thread.sleep(100); systemWindow() }) { "System document or chooser window missing" }
+            Thread.sleep(500)
+            // The first Back can dismiss the filename keyboard.
+            for (attempt in 1..3) {
+                if (returned.count == 0L || !systemWindow()) break
+                check(auto.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+                if (returned.await(1200, TimeUnit.MILLISECONDS)) break
+            }
+            check(returned.await(5, TimeUnit.SECONDS) && result.get() == android.app.Activity.RESULT_CANCELED)
+            runner.runOnMainSync { launcher.unregister() }
+        }
+        try {
+            fixture.writeText("{}")
+            val uri = FileProvider.getUriForFile(context, context.packageName + ".invitation-files", fixture)
+            launch(createFileIntent(backupName(), null), false)
+            launch(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+                .createIntent(context, arrayOf("application/json")), false)
+            launch(shareFileIntent(uri, null), true)
+        } finally {
+            fixture.delete()
+            runner.runOnMainSync { activity.finish() }
+        }
+    }
+
     @Test fun fileScreens() {
         assumeTrue(args.getString("fileScreens") == "true")
         require(context.packageName in setOf("io.github.keelmatrix.keelcent.debug", "io.github.keelmatrix.keelcent.debug2"))

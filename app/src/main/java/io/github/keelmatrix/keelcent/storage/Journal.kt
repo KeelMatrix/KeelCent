@@ -45,6 +45,12 @@ interface JournalDao {
         WHERE profileId=:id AND beforeJson IS NULL AND generation != -2 ORDER BY seq""")
     suspend fun creations(id: String): List<CreationReceipt>
 
+    @Query("SELECT * FROM journal WHERE profileId=:id AND generation != -2 ORDER BY seq")
+    suspend fun portableHistory(id: String): List<LedgerEvent>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM journal WHERE profileId=:id AND generation=0)")
+    suspend fun hasPending(id: String): Boolean
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun add(event: LedgerEvent)
 

@@ -134,9 +134,18 @@ internal class RateRepository(
                         failed = true
                     }
                 }
-                // A previous week's Friday can fill Monday while offline. A more recent
-                // download may also contain this day in its lookback. Never select future rows.
-                val fallback = cached ?: read(week.plusWeeks(1)) ?: read(week.minusWeeks(1))
+                // A partial download from early in the week must not hide the actual day
+                // already cached in next week's lookback. Never use future observations.
+                val fallback = if (cached != null && cached.end >= date) cached else {
+                    val sources = listOfNotNull(cached, read(week.plusWeeks(1)), read(week.minusWeeks(1)))
+                    // Keep previous days for pairs missing on the latest day. Replace a day
+                    // as a whole, never construct a cross from two separate observations.
+                    val days = sources.sortedBy { it.fetchedAt }.flatMap { it.rows.keys.map { d -> d to it } }
+                        .filter { it.first in date.minusDays(7)..date }.toMap()
+                    val latest = days.keys.maxOrNull()
+                    if (latest == null) sources.firstOrNull() else Week(latest, days.getValue(latest).fetchedAt,
+                        days.mapValues { (day, source) -> source.rows.getValue(day) })
+                }
                 fallback?.let { RateSnapshot(date, it.fetchedAt, it.rows, failed) }
             }
         }

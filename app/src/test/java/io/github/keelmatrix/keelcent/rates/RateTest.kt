@@ -144,6 +144,30 @@ class RateTest {
         assertEquals(4, requests.size)
     }
 
+    @Test fun partialWeekDoesNotMaskNewerDatedLookbackWhenReopenedOffline() = runBlocking {
+        val dir = storage.newFolder()
+        val early = monday.minusWeeks(1)
+        var today = early
+        var requests = 0
+        val provider = RateProvider { _, _ ->
+            requests++
+            if (today == early) header + "$early,USD,KZT,450\n$early,USD,GBP,0.75" else table
+        }
+        fun open() = RateRepository(dir, provider, { today.toEpochDay() * 86400000L }, { today })
+        assertEquals(45000L, open().snapshot(early, true)!!.quote(100, usd, kzt)?.amount)
+        today = monday
+        assertEquals(60000L, open().snapshot(monday, true)!!.quote(100, usd, kzt)?.amount)
+        val offline = open()
+        val observed = offline.snapshot(friday, false)!!.quote(100, usd, kzt)!!
+        assertEquals(friday, observed.effectiveDate)
+        assertEquals(50001L, observed.amount)
+        val alternate = offline.snapshot(friday, false)!!.quote(100, MoneyUnit.GBP, kzt)!!
+        assertEquals(early, alternate.effectiveDate)
+        assertEquals(60000L, alternate.amount)
+        assertEquals(early, offline.snapshot(early.plusDays(1), false)!!.quote(100, usd, kzt)?.effectiveDate)
+        assertEquals(2, requests)
+    }
+
     @Test fun partialDownloadAndMissingWeekDoNotInventADailyQuote() = runBlocking {
         val dir = storage.newFolder()
         val source = RateProvider { _, _ -> throw IOException("offline") }

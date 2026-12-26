@@ -4,7 +4,7 @@ KeelCent is a native Android app for personal and shared finances. Record expens
 
 ## Getting started
 
-Version 0.6.0 supports Android 10 (API 29) and newer. Build two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, installation and optional Firebase setup.
+Version 0.7.0 supports Android 10 (API 29) and newer. Build two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, installation and optional Firebase setup.
 
 Start with a profile and an account. The reporting currency defaults to USD. Each account, payment and budget can use its own currency. For example, you can record a euro purchase on a dollar card, then add the exact dollar charge when it appears on your statement. KeelCent keeps the original amount and marks incomplete totals until you provide the conversion. Transfers move funds between accounts without adding income or spending.
 
@@ -25,6 +25,12 @@ Reports use the same offline ledger as History. The [calculation guide](docs/rep
 You can use the app offline without an account. Each installation stores its own Room database. An in-place update with the same application ID and signing key preserves it. Keep independent copies of important records. Uninstalling or clearing app data can permanently remove local records and unsynced changes.
 
 With Firebase configured, Google sign-in opens a private workspace. Signing out hides its profiles. To move a signed-out profile into that workspace, choose **Account and sync → Move a device profile**. This keeps it local. Cloud synchronization starts only after a separate **Link and upload** confirmation by the instance administrator or a user granted cloud profile creation.
+
+## Data and backup
+
+Export CSV or JSON directly from History or Reports, including the selection behind a chart. Use **Settings → Data and backup** to make a full JSON backup or restore it as a separate local profile. A fresh installation can restore from the welcome screen. Keep files private. They contain readable financial details even when screen masking is on.
+
+See [how to move your data](docs/portability.md) for offline restoration and migration between devices, app variants or projects.
 
 ## Sharing a profile
 

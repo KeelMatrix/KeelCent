@@ -19,6 +19,7 @@ The exported schemas define the exact columns, indices and foreign keys. Keep ev
 | 3 → [4](../app/schemas/io.github.keelmatrix.keelcent.storage.KeelDatabase/4.json) | Adds an empty `bindings` table with a profile foreign key and UID index. Existing profiles remain device-local. Upgrading and signing in leave them unlinked. |
 | 4 → [5](../app/schemas/io.github.keelmatrix.keelcent.storage.KeelDatabase/5.json) | Extends existing bindings with owner, permissions, linked payer, access version, blocked state, attempted event IDs and a history cursor. Creates the transaction journal without changing the financial tables. Previously linked profiles, pending attempts and acknowledgement checkpoints survive. |
 | 5 → [6](../app/schemas/io.github.keelmatrix.keelcent.storage.KeelDatabase/6.json) | Adds nullable schedule IDs and nominal days to entries. Creates planning tables and profile-scoped foreign keys. Retains existing entry payloads, grants, financial history, pending receipts and monthly budget IDs. |
+| 6 → [7](../app/schemas/io.github.keelmatrix.keelcent.storage.KeelDatabase/7.json) | Adds an empty `restore_receipts` table. No financial row, local permission or sync generation changes. |
 
 | Table | Contents |
 | --- | --- |
@@ -35,6 +36,7 @@ The exported schemas define the exact columns, indices and foreign keys. Keep ev
 | `favorites` | Ordered category shortcuts |
 | `bindings` | Local access scope and synchronization state for each user-bound profile |
 | `journal` | One entry per transaction change, with event ID, profile and transaction references, actor, label, time, before/after snapshots, generation and sequence |
+| `restore_receipts` | Restored profile primary and foreign key, hash of source ID and financial fingerprint. Local only. |
 
 Financial rows have UUIDs and audit metadata for creation, modification, revision and optional deletion. The actor records who made a change. The payer records whom the transaction concerns. Composite foreign keys pair the profile ID with referenced account, member or category IDs. SQLite rejects cross-profile references. Local day and nanoseconds since midnight preserve the chosen wall time. Reports group by local day even if the device changes zones. Audit timestamps use UTC epoch milliseconds.
 
@@ -59,9 +61,17 @@ Editing retains the transaction ID. Duplicating creates an independent entry. De
 
 ## Local reporting
 
-Version 0.6.0 retains schema 6 and sync format 3. The reporting engine reads the existing authorized snapshot. The journal query projects only entry, actor and display label from non-superseded creation receipts in sequence order. The earliest valid creation agrees with transaction history. Rows with no such receipt keep an unknown creator. Edits and payer changes never reassign the creator. These derived maps are transient and do not change the wire representation.
+Version 0.7.0 uses schema 7 and sync format 3. The reporting engine reads the existing authorized snapshot. The journal query projects only entry, actor and display label from non-superseded creation receipts in sequence order. The earliest valid creation agrees with transaction history. Rows with no such receipt keep an unknown creator. Edits and payer changes never reassign the creator. These derived maps are transient and do not change the wire representation.
 
 Saved combinations belong to the viewer and profile on this device. Their storage is separate from financial records. Reporting changes neither the sync checkpoint nor the profile revision. See [report definitions and drill-downs](reports.md).
+
+## Portable files and restoration
+
+`PortableStore` selects a single authorized profile and reads its rows and journal in one transaction. It omits superseded receipts. Participant output requires a fresh server check of membership, grant version and generation before encoding and before copying to the destination. Private files need no server. Read [data portability](portability.md) for snapshot states and trust boundaries.
+
+`BackupJson` and `BackupValidation` decode the [versioned archive](backup-format.md) fully before preview. `RestoreStore` maps IDs into new namespaces and derives budget versions and occurrence IDs from the new series and schedule keys. It keeps posted nominal dates even on edited or trashed entries. Skipped dates remain consumed. Imported actors get inert identities and history is private (generation -1). A signed-in owner gets a new local unlinked binding. Signed-out profiles have no binding.
+
+A single Room transaction rechecks duplicate receipts and names and writes every row and the import receipt. Concurrent imports serialize. Failures roll back even after journal batches. Receipts follow the restored profile's workspace through a local claim. They are excluded from backup and sync. Importing another snapshot never overwrites a ledger.
 
 ## Recurring income and expenses
 
@@ -91,7 +101,7 @@ An invitation uses 32 random bytes from SecureRandom encoded as 64 lowercase hex
 
 * The server binds `invites/{token}` to the exact normalized verified Google email and uses its own creation time and a strict 24-hour deadline. Revoked, rejected and redeemed tokens are terminal.
 * Acceptance atomically changes the invitation, creates or reactivates `participants/{uid}` under the ledger and writes the recipient's `users/{uid}/joined/{profile}` pointer. The pointer is only for discovery. An active grant with VIEW is required to read the ledger. A new member starts read-only. A removed member needs a fresh invitation issued after removal.
-* Owners cannot be removed. Delegates cannot edit themselves or manage a stronger role. Per-member rights separately govern creating, editing, deleting and restoring own or other transactions, financial management and administration. RECURRING authorizes managing schedules and skipping. Creating a schedule and posting its occurrences also require CREATE. BUDGETS covers budget versions. EXPORT is reserved for Milestone 8.
+* Owners cannot be removed. Delegates cannot edit themselves or manage a stronger role. Per-member rights separately govern creating, editing, deleting and restoring own or other transactions, financial management and administration. RECURRING authorizes managing schedules and skipping. Creating a schedule and posting its occurrences also require CREATE. BUDGETS covers budget versions. EXPORT together with VIEW enables transaction exports and full local backups.
 * A grant may reference an existing payer. This supplies a default for new entries. Previous payer IDs, authorship and existing transaction history are preserved. Access never follows the payer reference.
 * A confirmed removal or loss of VIEW marks the cache blocked and disconnects that profile. Blocked rows and pending changes stay in the app-private database, outside the UI and normal retry path. An old grant cannot reopen them. A disconnected device learns about server-side revocation on reconnect. A signed-in offline user can use the last confirmed permissions until then. Every upload is reauthorized by the server.
 

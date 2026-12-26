@@ -148,14 +148,14 @@ Keep the synthetic cloud profile open in **debug** as its owner. Switch **debug2
 | Viewer | Read the profile |
 | Contributor | Viewer plus creating transactions and editing, deleting or restoring their own |
 | Editor | Contributor plus editing, deleting or restoring transactions created by others |
-| Manager | All listed permissions, including member management, recurrence and the reserved export permission |
+| Manager | All listed permissions, including member management, recurrence and transaction export and backup |
 
 4. Give the member Contributor access and link an active payer. Record an expense in **debug2**, choose a different payer and check **Recorded by** and **Change history** on both sides. The authenticated recorder determines own-transaction rights. A payer is a financial label. Delete and restore the expense, then compare history. Older transactions may have unknown attribution. Competing local changes superseded during member conflict resolution stay marked in history while access remains.
 5. Sync pending edits first. Test **Remove member** and verify the member loses access after reconnecting. Invite them again with a fresh code, disable viewing and check **Profiles you joined → Leave**. Historical transactions remain with the owner. Sign out of each app and verify that neither account’s private profiles are visible.
 
 ### 7. Verify planning and exchange rates
 
-Use [the rate guide](exchange-rates.md) to verify live rates separately from deterministic currency tests. Version 0.6.0 retains format 3. Apply the tested development rules when upgrading the two clients. The existing generation indexes and payload exemptions also cover plans, schedules and skips.
+Use [the rate guide](exchange-rates.md) to verify live rates separately from deterministic currency tests. Version 0.7.0 retains format 3. Apply the tested development rules when upgrading the two clients. The existing generation indexes and payload exemptions also cover plans, schedules and skips.
 
 1. Record an expense in another currency. Accept a dated estimate, refresh rates, reopen the entry and confirm the saved value has stayed fixed. Replace it with the actual settlement and inspect the journal. Try a missing conversion offline.
 2. Add a recurring payment starting in the future. Confirm the preview leaves balances alone. Skip one date, pause, resume and change the amount. Check historical entries before and after editing an individual occurrence. Historical start dates can create real postings. Use only an isolated test profile.
@@ -172,6 +172,21 @@ Use only isolated data. Build the primary app and instrumentation packages with 
 2. Select accounts, categories, payers, creators, types, original currencies, amounts, conversion state and entry method. Save combinations with and without pinned dates. Reopen the app and check them again. Switch profiles and verify isolation.
 3. Select a ring segment, an earlier point and a cash flow bar. Open each value in History. Confirm the entries match the measure. Back should restore the chart. Check a transfer in both native account timelines.
 4. Check report masking and unmasking, English and Russian, both themes and large font sizes. Inspect missing conversion indicators and the affected transaction list. Verify archived categories, a stopped limit and a repeated period with rollover.
+
+### 9. Verify data portability
+
+Read [the procedure and safety notes](portability.md) before testing. Use only isolated synthetic data. The host suite covers both CSV delimiters, JSON, saved queries, report drill-downs, permission revocation, corrupted files, exact money, 50,000 transactions with 50,000 history events, rollback and a populated database upgrade. Run `./gradlew :app:testDebugUnitTest --tests '*portability.*' --tests '*MigrationTest'`.
+
+Build both app variants. Build instrumentation separately using `./gradlew :app:assembleDebugAndroidTest` and `./gradlew -PdeviceVariant=debug2 :app:assembleDebug2AndroidTest`. Install each app with the procedure above, then each matching instrumentation APK with `adb -s SERIAL install -r -t app/build/outputs/apk/androidTest/VARIANT/app-VARIANT-androidTest.apk`. Replace VARIANT with debug or debug2. Unlock the test device and leave both apps in the background.
+
+For the bilingual screen test run `adb -s SERIAL shell am instrument -w -e class io.github.keelmatrix.keelcent.ui.FileScreenTest -e fileScreens true io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Add `-e capture true` before the runner for optional synthetic window captures and two sample CSV files in the private debug cache. This test substitutes an empty activity and a private content URI. Separately check the actual system picker and chooser manually with synthetic files only.
+
+For the cross-APK test replace FIXTURE everywhere with **one new** value consisting of M8- and 16 random lowercase hexadecimal digits. Use the same value for both phases. Test databases are separate from the app ledgers. The private cache files contain synthetic records only.
+
+1. Write using `adb -s SERIAL shell am instrument -w -e class io.github.keelmatrix.keelcent.portability.DevicePortabilityTest -e phase write -e fixture FIXTURE io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Require one passing test.
+2. Prepare the destination using `adb -s SERIAL shell run-as io.github.keelmatrix.keelcent.debug2 mkdir -p cache/invitation-qr`. Verify `adb -s SERIAL shell run-as io.github.keelmatrix.keelcent.debug2 test ! -e cache/invitation-qr/FIXTURE.json` exits successfully. Never replace an existing file.
+3. Use a byte-preserving shell pipeline with `adb -s SERIAL exec-out run-as io.github.keelmatrix.keelcent.debug cat cache/invitation-qr/FIXTURE.json | adb -s SERIAL shell -T "run-as io.github.keelmatrix.keelcent.debug2 sh -c 'set -C && cat > cache/invitation-qr/FIXTURE.json'"`. Do not print the document or copy any other file. Compare `adb -s SERIAL shell run-as io.github.keelmatrix.keelcent.VARIANT sha256sum cache/invitation-qr/FIXTURE.json` for both variants.
+4. Read using `adb -s SERIAL shell am instrument -w -e class io.github.keelmatrix.keelcent.portability.DevicePortabilityTest -e phase read -e fixture FIXTURE io.github.keelmatrix.keelcent.debug2.test/androidx.test.runner.AndroidJUnitRunner`. Require one passing test. This verifies reporting, balances, remapped references, local access isolation, consumed occurrences and persistent duplicate detection after reopening Room.
 
 ## Optional Codex integration
 

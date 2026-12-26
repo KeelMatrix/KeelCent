@@ -38,3 +38,9 @@ Amount bounds compare the original major-unit decimal of each entry, without con
 Free text uses all supplied words, including bilingual category and transaction labels, account and payer names, notes, codes and decimal amounts. A saved filter may include a search term. Saved combinations use an atomic app-private file under the no-backup directory, scoped to the active viewer and profile. Only save exact dates when a fixed interval is intended. Otherwise the saved combination adopts the active dates. Personal filter sets are never synchronized.
 
 For code reuse start at `HistoryFilter.entries`, `Profile.analytics`, `Measure.filter` and `Profile.budgetWindows`. The query and results are independent of Compose. Run the [verification steps](development.md) before modifying a calculation.
+
+## Export a selection
+
+Use the download action in Reports for the active period and filters. For a specific group, comparison, bucket, balance leg or budget, open the underlying History list and download from there. The export preview inherits that exact `HistoryFilter`. Changing the selection there affects only the file. The same engine counts the preview and selects the postings from a revision-checked Room snapshot. A changed profile requires a new preview.
+
+[CSV and transaction JSON](exports.md) preserve postings and recorded rates. A transfer stays a single transaction. Opening balances, unposted occurrences, Trash and calculated values such as averages do not generate synthetic postings. For recovery use a [full backup](portability.md).

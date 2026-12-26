@@ -96,9 +96,7 @@ data class HistoryFilter(
         if (profile.deleted || Right.VIEW !in profile.rights) return emptyList()
         val text = "$search $query".trim()
         if (text.isEmpty() && this == HistoryFilter()) return profile.entries
-        val terms = if (text.isEmpty()) emptyList() else text.normalized().split(spaces)
-        val accounts = if (terms.isEmpty()) emptyMap() else profile.accounts.associate { it.id to it.name.searchText() }
-        val members = if (terms.isEmpty()) emptyMap() else profile.members.associate { it.id to it.name.searchText() }
+        val words = if (text.isEmpty()) null else Search(profile, text, categoryLabels, kindLabels)
         return profile.entries.filter { entry ->
             if (entryId != null && entry.id != entryId) return@filter false
             if (from != null && entry.date < from || through != null && entry.date > through) return@filter false
@@ -126,30 +124,46 @@ data class HistoryFilter(
                 val amount = BigDecimal.valueOf(entry.amount, entry.unit.scale)
                 if (minimum != null && amount < minimum || maximum != null && amount > maximum) return@filter false
             }
-            if (terms.isEmpty()) return@filter true
-            val fields = listOfNotNull(
-                entry.note.searchText(),
-                members[entry.memberId],
-                profile.creatorLabels[profile.creatorId(entry)],
-                accounts[entry.accountId],
-                entry.toAccountId?.let { accounts[it] },
-                entry.category.name.searchText(),
-                entry.category.parentId?.let { profile.root(entry.category).name.searchText() },
-                categoryLabels[entry.category],
-                kindLabels[entry.kind],
-                when (entry.kind) {
-                    Kind.EXPENSE -> "Expense Расход"
-                    Kind.INCOME -> "Income Доход"
-                    Kind.TRANSFER -> "Transfer Перевод"
-                },
-                entry.unit.name, entry.unit.decimal(entry.amount),
-                entry.quotes.entries.joinToString(" ") { (target, quote) -> target.name + " " + target.decimal(quote.amount) }
-            ).joinToString(" ").normalized()
-            terms.all { it in fields }
+            words == null || words.matches(entry)
         }
     }
 }
 
 private val spaces = Regex("\\s+")
-private fun LocalName.searchText() = "$en $ru"
+private fun LocalName.searchText() = (if (en == ru) en else "$en $ru").normalized()
 private fun String.normalized() = lowercase().replace('ё', 'е').replace(',', '.')
+
+// Normalize shared labels once per query. Tokens cannot cross field separators, so there is
+// no need to build and lowercase a concatenation of every field on every posting.
+private class Search(
+    private val profile: Profile, text: String, categoryLabels: Map<Category, String>, kindLabels: Map<Kind, String>
+) {
+    private val terms = text.normalized().split(spaces).distinct()
+    private val accounts = profile.accounts.associate { it.id to it.name.searchText() }
+    private val members = profile.members.associate { it.id to it.name.searchText() }
+    private val creators = profile.creatorLabels.mapValues { it.value.normalized() }
+    private val categories = (profile.categories + Category.TRANSFER).associate { c ->
+        val parent = c.parentId?.let { profile.root(c).name.searchText() }.orEmpty()
+        val kind = when (c.kind) {
+            Kind.EXPENSE -> "expense расход"
+            Kind.INCOME -> "income доход"
+            Kind.TRANSFER -> "transfer перевод"
+        }
+        val labels = "${categoryLabels[c].orEmpty()} ${kindLabels[c.kind].orEmpty()}".normalized()
+        c.id to "${c.name.searchText()} $parent $kind $labels"
+    }
+
+    fun matches(entry: Entry): Boolean {
+        val note = entry.note.searchText()
+        return terms.all { term ->
+            term in note || term in categories[entry.category.id].orEmpty() ||
+                term in members[entry.memberId].orEmpty() || term in accounts[entry.accountId].orEmpty() ||
+                entry.toAccountId?.let { term in accounts[it].orEmpty() } == true ||
+                term in creators[profile.creatorId(entry)].orEmpty() ||
+                entry.unit.name.contains(term, ignoreCase = true) || term in entry.unit.decimal(entry.amount) ||
+                entry.quotes.any { (unit, quote) ->
+                    unit.name.contains(term, ignoreCase = true) || term in unit.decimal(quote.amount)
+                }
+        }
+    }
+}

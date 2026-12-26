@@ -73,12 +73,13 @@ object Finance {
             count(it.unit, abs(it.opening))
         }
         val ids = HashSet<String>()
+        val zones = HashSet<String>()
         for (item in entries.asSequence() + trash.asSequence()) {
             require(item.id.isNotBlank() && ids.add(item.id) && item.revision > 0)
             require(item.amount in 1..item.unit.maximum && item.memberId in people && item.accountId in wallets)
             require(item.note.en.length <= 500 && item.note.ru == item.note.en)
             require(item.date.year in 1900..9999)
-            ZoneId.of(item.zone)
+            if (zones.add(item.zone)) ZoneId.of(item.zone)
             if (item.kind == Kind.TRANSFER) {
                 require(item.category == Category.TRANSFER && item.toAccountId != null)
                 require(item.toAccountId != item.accountId && item.toAccountId in wallets)

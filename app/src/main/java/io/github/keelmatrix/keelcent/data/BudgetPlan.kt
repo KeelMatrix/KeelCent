@@ -202,7 +202,8 @@ private class Carry {
 fun Profile.budgetResults(
     date: LocalDate, today: LocalDate = date, seriesId: String? = null
 ): List<BudgetResult> {
-    if (deleted || io.github.keelmatrix.keelcent.cloud.Right.VIEW !in rights) return emptyList()
+    if (deleted || plans.isEmpty() && budgets.isEmpty() || io.github.keelmatrix.keelcent.cloud.Right.VIEW !in rights)
+        return emptyList()
     val expenses = HistoryFilter(kind = Kind.EXPENSE).entries(this)
     val scopes = categories.associateBy { it.id }
     return series().values.mapNotNull { history ->

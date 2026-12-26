@@ -60,7 +60,7 @@ function upload(db, {
   const batch = writeBatch(db)
   if (writeHead) batch.set(ledger, {
     ownerId: uid, generation, operation, updatedAt: serverTimestamp(),
-    format: 2, count: rows.length + 1, ...head
+    format: 3, count: rows.length + 1, ...head
   })
   if (writeProfile) batch.set(doc(db, path + '/rows/profiles_' + pid), {
     generation, operation, kind: 'profiles', rowId: pid, removed: false, data: primary(pid, profile)
@@ -579,4 +579,61 @@ test('loss of VIEW disables all delegated authority except leaving with no stale
   await assertSucceeds(adjust(guest, pid, { active: false }))
   await assertFails(redeem(guest, pid, pending))
   await assertSucceeds(redeem(guest, pid, await issue(pid)))
+})
+
+const schedule = () => {
+  const { toAccountId, ...template } = expense
+  return {
+    ...template, frequency: 'MONTHLY', interval: 1, weekdays: '', monthDays: '1,31',
+    countLimit: 5, endDay: null, paused: false, effectiveDay: template.localDay
+  }
+}
+
+test('schedules, posted transactions and skips enforce independent member permissions', async () => {
+  const pid = await seed()
+  const id = randomUUID(), key = randomUUID()
+  const series = { kind: 'schedules', id, fields: schedule() }
+  const generated = { kind: 'entries', id: key, fields: { ...expense, scheduleId: id, scheduledDay: 20000 } }
+  const skipped = { kind: 'skips', id: key, fields: { scheduleId: id, localDay: 20000 } }
+  const send = (generation, ...rows) => upload(guest, { pid, generation, rows, by: 'guest' })
+  await share(pid, ['VIEW', 'CREATE'])
+  await assertFails(send(2, series))
+  await assertFails(send(2, generated))
+  await assertSucceeds(adjust(admin, pid, { rights: ['VIEW','CREATE','RECURRING'] }))
+  await assertFails(send(2, { ...series, fields: { ...schedule(), interval: 0 } }))
+  await assertFails(send(2, { ...series, fields: { ...schedule(), endDay: 20123 } }))
+  await assertFails(send(2, generated))
+  await assertSucceeds(send(2, series))
+  await assertFails(send(3, skipped, generated))
+  await assertSucceeds(send(3, skipped))
+  await assertFails(send(4, generated))
+  const posted = { ...generated, id: randomUUID(), fields: { ...generated.fields, scheduledDay: 20030 } }
+  await assertSucceeds(send(4, posted))
+  await assertFails(send(5, { ...skipped, id: posted.id }))
+  await assertSucceeds(adjust(admin, pid, { rights: ['VIEW','RECURRING'] }))
+  await assertFails(send(5, { ...generated, id: randomUUID() }))
+  await assertSucceeds(send(5, { ...series, fields: { ...schedule(), paused: true, revision: 2 } }))
+  await assertSucceeds(adjust(admin, pid, { rights: ['VIEW','CREATE'] }))
+  await assertFails(send(6, { ...series, fields: { ...schedule(), revision: 3 } }))
+  await assertFails(send(6, { ...skipped, id: randomUUID() }))
+})
+
+test('rate provenance and budget versions require valid shapes and authorization', async () => {
+  const pid = await seed()
+  const id = randomUUID()
+  const fields = { ...usd, categoryId: null, seriesId: id, version: 1, amount: 10000, period: 'WEEKLY',
+    startDay: 20100, endDay: 20106, repeating: true, rollover: true }
+  const plan = { kind: 'plans', id, fields }
+  await share(pid, ['VIEW','CREATE'])
+  const send = (generation, ...rows) => upload(guest, { pid, generation, rows, by: 'guest' })
+  await assertFails(send(2, plan))
+  const quote = quotes => ({ kind: 'entries', fields: { ...expense, quotes } })
+  await assertFails(send(2, quote('EUR:2:945::F:2026-03-01')))
+  await assertFails(send(2, quote('EUR:2:945:0.9:unknown:2026-03-01')))
+  await assertSucceeds(send(2, quote('EUR:2:945:0.9:F:2026-03-01')))
+  await assertSucceeds(adjust(admin, pid, { rights: ['VIEW','BUDGETS'] }))
+  await assertFails(send(3, { ...plan, fields: { ...fields, endDay: 20000 } }))
+  await assertFails(send(3, { ...plan, fields: { ...fields, repeating: false } }))
+  await assertSucceeds(send(3, plan))
+  await assertFails(send(4, { ...plan, fields: { ...fields, seriesId: randomUUID(), revision: 2 } }))
 })

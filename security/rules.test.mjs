@@ -618,6 +618,24 @@ test('schedules, posted transactions and skips enforce independent member permis
   await assertFails(send(6, { ...skipped, id: randomUUID() }))
 })
 
+test('a shared generator can commit two receipts once, and cannot reassign their dates', async () => {
+  const scheduleId = randomUUID()
+  const pid = await seed([{ kind: 'schedules', id: scheduleId, fields: schedule() }])
+  await share(pid, ['VIEW','CREATE','RECURRING','EDIT_OWN'])
+  const rows = [20000, 20030].map(scheduledDay => ({
+    kind: 'entries', id: randomUUID(), fields: { ...expense, scheduleId, scheduledDay, localDay: scheduledDay }
+  }))
+  await assertSucceeds(upload(guest, { pid, by: 'guest', generation: 2, rows }))
+  await assertFails(upload(admin, { pid, generation: 2, rows }))
+  const first = rows[0]
+  const edited = { ...first, before: transaction(pid, first.id, first.fields),
+    fields: { ...first.fields, scheduledDay: 20001, revision: 2 } }
+  await assertFails(upload(guest, { pid, generation: 3, by: 'guest', rows: [edited] }))
+  await assertSucceeds(upload(guest, { pid, generation: 3, by: 'guest', rows: [
+    { ...edited, fields: { ...first.fields, localDay: 20001, revision: 2 } }
+  ] }))
+})
+
 test('rate provenance and budget versions require valid shapes and authorization', async () => {
   const pid = await seed()
   const id = randomUUID()

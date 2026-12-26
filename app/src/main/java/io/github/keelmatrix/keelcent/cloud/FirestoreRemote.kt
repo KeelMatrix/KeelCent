@@ -1,6 +1,8 @@
 package io.github.keelmatrix.keelcent.cloud
 
 import com.google.firebase.auth.FirebaseAuth
+import io.github.keelmatrix.keelcent.storage.LedgerEvent
+import io.github.keelmatrix.keelcent.storage.json
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -20,13 +22,27 @@ import kotlinx.coroutines.tasks.await
 class FirestoreRemote(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth,
-    private val uid: String
+    private val uid: String,
+    private val grant: Participant? = null
 ) : Remote {
     init {
         require(uid.isNotBlank() && '/' !in uid)
     }
 
-    private val ledgers = db.collection("users").document(uid).collection("ledgers")
+    private val owner = grant?.owner ?: uid
+    private val ledgers = db.collection("users").document(owner).collection("ledgers")
+    internal val sharing = Collaboration(db, auth, uid)
+    internal fun forMember(member: Participant): FirestoreRemote {
+        require(member.uid == uid && member.active && Right.VIEW in member.rights)
+        return FirestoreRemote(db, auth, uid, member)
+    }
+    override val journaled = true
+    override val member get() = grant
+    override suspend fun canCreate() = admin() || sharing.delegated(checkNotNull(auth.currentUser?.email))
+
+    private fun ledger(id: String) = ledgers.document(id).also {
+        require(grant == null || grant.profile == id)
+    }
 
     private fun checkSession() {
         check(auth.currentUser?.uid == uid) { "Session changed" }
@@ -36,7 +52,17 @@ class FirestoreRemote(
         checkSession()
         val session = FirebaseAuth.AuthStateListener { if (it.currentUser?.uid != uid) close() }
         auth.addAuthStateListener(session)
-        val registration = ledgers.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, failure ->
+        val registration = if (grant != null) {
+            ledger(grant.profile).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, failure ->
+                if (failure != null) close(failure)
+                else if (snapshot != null && !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites()) {
+                    try {
+                        checkSession()
+                        trySend(mapOf(grant.profile to snapshot.readHead()))
+                    } catch (error: Exception) { close(error) }
+                }
+            }
+        } else ledgers.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, failure ->
             if (failure != null) {
                 close(failure)
             } else if (snapshot != null && !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites()) {
@@ -56,6 +82,12 @@ class FirestoreRemote(
 
     override suspend fun heads(): Map<String, Head> {
         checkSession()
+        if (grant != null) {
+            val snapshot = ledger(grant.profile).get(Source.SERVER).await()
+            checkSession()
+            check(!snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites())
+            return mapOf(grant.profile to snapshot.readHead())
+        }
         val snapshot = ledgers.get(Source.SERVER).await()
         checkSession()
         check(!snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites())
@@ -80,7 +112,7 @@ class FirestoreRemote(
     override suspend fun rows(id: String, head: Head, since: Long): Map<String, Fields> {
         checkSession()
         require(uuid.matches(id) && since in 0..head.generation && head.generation > 0)
-        val ledger = ledgers.document(id)
+        val ledger = ledger(id)
         val changes = linkedMapOf<String, Fields>()
         if (since < head.generation) {
             val snapshot = ledger.collection("rows").whereGreaterThan("generation", since)
@@ -121,8 +153,8 @@ class FirestoreRemote(
         require(uuid.matches(id) && uuid.matches(operation) && base >= 0 && count > 0)
         check(!changes["profiles_$id"].isNullOrEmpty())
         if (base == 0L) check(changes.values.count { it.isNotEmpty() } == count)
-        val next = Head(Math.incrementExact(base), operation, count)
-        val ledger = ledgers.document(id)
+        val next = Head(Math.incrementExact(base), operation, count, grant)
+        val ledger = ledger(id)
         val rows = changes.map { (key, data) ->
             val (kind, rowId) = validateRow(id, key, data)
             ledger.collection("rows").document(key) to mapOf(
@@ -137,11 +169,29 @@ class FirestoreRemote(
             checkSession()
             if (current == next) return@runTransaction next
             check((current?.generation ?: 0L) == base) { "Remote revision changed" }
+            // Read all previous values before the first write. Firestore checks both sides
+            // of each immutable receipt with getAfter in the same commit.
+            val entries = rows.filter { it.second["kind"] == "entries" }
+            val previous = if (base == 0L) emptyMap() else entries.associate { it.first.id to tx.get(it.first) }
             tx.set(ledger, mapOf(
-                "ownerId" to uid, "generation" to next.generation, "operation" to operation,
-                "count" to count.toLong(), "format" to 1L, "updatedAt" to FieldValue.serverTimestamp()
+                "ownerId" to owner, "generation" to next.generation, "operation" to operation,
+                "count" to count.toLong(), "format" to 2L, "updatedAt" to FieldValue.serverTimestamp()
             ))
-            rows.forEach { (ref, value) -> tx.set(ref, value) }
+            rows.forEach { (ref, value) ->
+                val old = previous[ref.id]
+                if (value["kind"] != "entries") tx.set(ref, value)
+                else {
+                    val creator = if (old != null && old.exists()) old.getString("creator") ?: owner else uid
+                    tx.set(ref, value + ("creator" to creator))
+                    val entry = ref.id.removePrefix("entries_")
+                    tx.set(ledger.collection("events").document("${operation}_$entry"), mapOf(
+                        "entry" to entry, "actor" to uid,
+                        "email" to checkNotNull(auth.currentUser?.email).lowercase(),
+                        "at" to FieldValue.serverTimestamp(), "generation" to next.generation,
+                        "operation" to operation, "before" to old?.get("data"), "after" to value["data"]
+                    ))
+                }
+            }
             checkSession()
             next
         }.await()
@@ -149,16 +199,36 @@ class FirestoreRemote(
         return accepted
     }
 
+    override suspend fun events(id: String, since: Long, through: Long): List<LedgerEvent> {
+        checkSession()
+        val events = ledger(id).collection("events").whereGreaterThan("generation", since)
+            .whereLessThanOrEqualTo("generation", through).get(Source.SERVER).await()
+        checkSession()
+        check(!events.metadata.isFromCache && !events.metadata.hasPendingWrites())
+        return events.documents.map { receipt ->
+            val entry = checkNotNull(receipt.getString("entry"))
+            check(receipt.id == "${receipt.getString("operation")}_$entry" && uuid.matches(entry))
+            fun payload(field: String): String? {
+                val data = receipt.get(field) as? Map<*, *> ?: return null
+                check(data["profileId"] == id && data["id"] == entry)
+                return data.mapKeys { it.key as String }.json()
+            }
+            LedgerEvent(receipt.id, id, entry, checkNotNull(receipt.getString("actor")),
+                checkNotNull(receipt.getString("email")), checkNotNull(receipt.getTimestamp("at")).toDate().time,
+                payload("before"), checkNotNull(payload("after")), checkNotNull(receipt.getLong("generation")))
+        }
+    }
+
     private fun QuerySnapshot.readHeads() = documents.associate { it.id to it.readHead() }
 
     private fun DocumentSnapshot.readHead(): Head {
         val fields = checkNotNull(data)
-        check(uuid.matches(id) && fields["ownerId"] == uid && fields["format"] == 1L)
+        check(uuid.matches(id) && fields["ownerId"] == owner && fields["format"] in listOf(1L, 2L))
         val generation = fields.getValue("generation") as Long
         val operation = fields.getValue("operation") as String
         val count = fields.getValue("count") as Long
         check(generation > 0 && uuid.matches(operation) && count in 1L..Int.MAX_VALUE.toLong())
-        return Head(generation, operation, count.toInt())
+        return Head(generation, operation, count.toInt(), grant)
     }
 
     private fun validateRow(profileId: String, key: String, data: Fields): Pair<String, String> {

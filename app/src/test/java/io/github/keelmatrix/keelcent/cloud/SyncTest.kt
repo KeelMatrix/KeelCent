@@ -2,10 +2,14 @@ package io.github.keelmatrix.keelcent.cloud
 
 import io.github.keelmatrix.keelcent.data.*
 import io.github.keelmatrix.keelcent.storage.KeelDatabase
+import io.github.keelmatrix.keelcent.storage.LedgerEvent
 import io.github.keelmatrix.keelcent.storage.LedgerStore
+import io.github.keelmatrix.keelcent.storage.fields
+import io.github.keelmatrix.keelcent.storage.json
 import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.YearMonth
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -32,7 +36,8 @@ class SyncTest {
 
     private inner class Device(private val file: String) {
         private val context = RuntimeEnvironment.getApplication()
-        private var db = KeelDatabase.open(context, file)
+        var db = KeelDatabase.open(context, file)
+            private set
         val local get() = LedgerStore(db)
         val other get() = LedgerStore(db, "other-B")
         val signedIn get() = LedgerStore(db, owner)
@@ -60,6 +65,9 @@ class SyncTest {
         suspend fun sync() {
             assertTrue(engine.sync().isEmpty())
         }
+
+        suspend fun sharedSync(grant: Participant, denied: Boolean = false): List<Conflict> =
+            SyncEngine(db, grant.uid, remote.asMember(grant, denied)).sync()
     }
 
     @Before
@@ -89,11 +97,16 @@ class SyncTest {
         return a.local.profiles.first().single { it.id == id }
     }
 
-    private suspend fun paired(): String {
+    private suspend fun uploadOrigin(): Profile {
         val origin = localExpense()
         a.signedIn.claim(origin)
         a.engine.link(origin)
         a.sync()
+        return origin
+    }
+
+    private suspend fun paired(): String {
+        val origin = uploadOrigin()
         b.sync()
         val received = b.profile(origin.id)
         assertEquals(origin.entries.single(), received.entries.single())
@@ -212,6 +225,217 @@ class SyncTest {
         assertEquals(latest.entries, b.profile(id).entries)
     }
 
+    private fun Entry.extra(note: String, minor: Long) = copy(
+        id = "", revision = 0, amount = minor, unit = MoneyUnit.USD, quotes = emptyMap(), note = LocalName(note)
+    )
+
+    @Test
+    fun concurrentEditsToDifferentRowsAndAdditionsMergeWithBothTransferLegs() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val id = paired()
+        val first = a.profile(id).entries.single()
+        val initial = a.update(id, Change.Save(first.extra("Snack", 250)))
+        val second = initial.entries.single { it.id != first.id }
+        a.sync()
+        b.sync()
+
+        a.update(id, Change.Save(first.copy(amount = 875L, quotes = mapOf(MoneyUnit.USD to Quote(1_050L, "1.2")))))
+        val wallets = a.update(id, Change.Wallet(null, "Cash", 5_000L, MoneyUnit.KZT))
+        val cash = wallets.accounts.single { it.unit == MoneyUnit.KZT }
+        val transfer = first.extra("Cash withdrawal", 1_500).copy(
+            kind = Kind.TRANSFER, category = Category.TRANSFER, toAccountId = cash.id,
+            quotes = mapOf(MoneyUnit.KZT to Quote(750_000L))
+        )
+        a.update(id, Change.Save(transfer))
+
+        b.update(id, Change.Save(second.copy(amount = 400L)))
+        val salary = initial.categories.first { it.kind == Kind.INCOME }
+        b.update(id, Change.Save(first.extra("Pay", 2_000).copy(kind = Kind.INCOME, category = salary)))
+        a.sync()
+        b.restart()
+        b.sync()
+        a.sync()
+        val stable = remote.heads()
+        b.sync()
+        assertEquals(stable, remote.heads())
+        assertEquals(a.profile(id).entries, b.profile(id).entries)
+        for (device in listOf(a, b)) {
+            val result = device.signedIn.profiles.first().single()
+            assertEquals(4, result.entries.size)
+            assertEquals(Quote(1_050L, "1.2"), result.entries.single { it.id == first.id }.quotes[MoneyUnit.USD])
+            assertEquals(400L, result.entries.single { it.id == second.id }.amount)
+            val moved = result.entries.single { it.kind == Kind.TRANSFER }
+            assertEquals(cash.id, moved.toAccountId)
+            assertEquals(750_000L, moved.amountIn(MoneyUnit.KZT))
+            assertEquals(mapOf(MoneyUnit.USD to 9_050L, MoneyUnit.KZT to 755_000L), result.balances)
+            val totals = result.monthSummary(YearMonth.from(first.date))
+            assertEquals(2_000L, totals.income)
+            assertEquals(1_450L, totals.spent)
+            assertTrue(device.db.journal().pending(id).isEmpty())
+        }
+    }
+
+    @Test
+    fun keepDeleteWithoutLosingUnrelatedChanges() = runBlocking(Dispatchers.IO) { deleteAgainstEdit(false) }
+
+    @Test
+    fun restoreAndRebaseEditWithoutLosingUnrelatedChanges() = runBlocking(Dispatchers.IO) { deleteAgainstEdit(true) }
+
+    private suspend fun deleteAgainstEdit(keepEdit: Boolean) {
+        remote.journaled = true
+        val id = paired()
+        val first = a.profile(id).entries.single()
+        a.update(id, Change.Trash(first, true))
+        a.update(id, Change.Save(first.extra("A", 300)))
+        b.update(id, Change.Save(first.copy(amount = 1_000, quotes = mapOf(MoneyUnit.USD to Quote(1_200L, "1.2")))))
+        b.update(id, Change.Save(first.extra("B", 200)))
+        a.sync()
+        val conflict = b.engine.sync().single()
+        assertEquals(setOf("entries_" + first.id), conflict.keys)
+        assertEquals(first.id, conflict.remote.trash.single().id)
+        assertEquals(2, b.db.journal().pending(id).size)
+        b.engine.resolve(conflict, keepEdit)
+        b.restart()
+        b.sync()
+        a.sync()
+
+        for (device in listOf(a, b)) {
+            val result = device.profile(id)
+            assertEquals(setOf("A", "B"), result.entries.filterNot { it.id == first.id }.map { it.note.en }.toSet())
+            assertEquals(if (keepEdit) 8_300L else 9_500L, result.balances.getValue(MoneyUnit.USD))
+            if (keepEdit) {
+                assertTrue(result.trash.isEmpty())
+                assertEquals(1_000L, result.entries.single { it.id == first.id }.amount)
+            } else {
+                assertEquals(first.id, result.trash.single().id)
+                assertEquals(625L, result.trash.single().amount)
+            }
+            val versions = device.db.journal().history(id, first.id).first()
+                .filter { it.generation > 0 }.sortedBy { it.generation }.map { it.afterJson.fields() }
+            val expected = if (keepEdit) listOf(false, true, false, false) else listOf(false, true)
+            assertEquals(expected, versions.map { it["deletedAt"] != null })
+            if (keepEdit) assertEquals(listOf(625L, 625L, 625L, 1_000L), versions.map { it["amount"] })
+            assertTrue(device.db.journal().pending(id).isEmpty())
+        }
+    }
+
+    private fun guest(profile: Profile) = Participant(
+        "other-B", "member@example.invalid", owner, profile.id,
+        setOf(Right.VIEW, Right.CREATE, Right.EDIT_OWN, Right.DELETE_OWN, Right.RESTORE_OWN),
+        true, profile.members.single().id, "a".repeat(64), 1_000L
+    )
+
+    @Test
+    fun grantRequiredAndOwnEntryRightsSurviveServerAcknowledgement() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val source = uploadOrigin()
+        val grant = guest(source)
+        for (invalid in listOf(grant.copy(active = false), grant.copy(rights = setOf(Right.CREATE)))) {
+            assertTrue(runCatching { b.sharedSync(invalid) }.isFailure)
+            assertTrue(b.other.profiles.first().isEmpty())
+            assertNull(b.db.sync().binding(source.id))
+        }
+        b.sharedSync(grant)
+        val shared = b.other.profiles.first().single()
+        assertEquals(owner, shared.ownerUid)
+        assertEquals(grant.payerId, shared.payerId)
+        val original = shared.entries.single()
+        for (forbidden in listOf(
+            Change.Save(original.copy(note = LocalName("Not mine"))), Change.Trash(original, true),
+            Change.Rename("Not allowed"), Change.Wallet(null, "Cash", 0, MoneyUnit.USD), Change.Delete(true)
+        )) {
+            assertTrue(runCatching { b.other.change(shared, forbidden) }.isFailure)
+        }
+        assertEquals(shared, b.other.profiles.first().single())
+        assertTrue(b.db.journal().pending(source.id).isEmpty())
+        b.other.change(shared, Change.Save(original.extra("Mine", 125)))
+        b.sharedSync(grant)
+        b.restart()
+        val current = b.other.profiles.first().single()
+        val mine = current.entries.single { it.id != original.id }
+        assertEquals(setOf(mine.id), current.recordedHere)
+        b.other.change(current, Change.Trash(mine, true))
+        val trashed = b.other.profiles.first().single()
+        b.other.change(trashed, Change.Trash(trashed.trash.single(), false))
+        b.sharedSync(grant)
+        a.sync()
+        assertEquals(9_125L, a.profile(source.id).balances.getValue(MoneyUnit.USD))
+        assertEquals(3, a.db.journal().history(source.id, mine.id).first().count { it.actor == grant.uid })
+        assertTrue(b.signedIn.profiles.first().isEmpty())
+        assertTrue(b.local.profiles.first().isEmpty())
+    }
+
+    @Test
+    fun sharedConflictRetainsSupersededReceiptWithoutAnUnrevocablePrivateCopy() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val source = uploadOrigin()
+        val grant = guest(source).copy(rights = setOf(Right.VIEW, Right.EDIT_OTHERS))
+        val id = source.id
+        val engine = SyncEngine(b.db, grant.uid, remote.asMember(grant, false))
+        assertTrue(engine.sync().isEmpty())
+        val memberView = b.other.profiles.first().single()
+        val first = memberView.entries.single()
+        b.other.change(memberView, Change.Save(first.copy(note = LocalName("Offline edit"))))
+        a.update(id, Change.Save(first.copy(note = LocalName("Owner edit"))))
+        a.sync()
+        val conflict = engine.sync().single()
+        assertTrue(conflict.shared)
+        engine.resolve(conflict, keepLocal = false)
+        b.restart()
+        b.sharedSync(grant)
+        assertEquals("Owner edit", b.other.profiles.first().single().entries.single().note.en)
+        val retained = b.db.journal().history(id, first.id).first().single { it.generation == -2L }
+        assertEquals("Offline edit", retained.afterJson.fields()["note"])
+        assertTrue(b.db.journal().pending(id).isEmpty())
+        assertEquals(2, remote.commits.size)
+        b.db.sync().block(grant.uid, owner, id)
+        assertTrue(b.other.profiles.first().isEmpty())
+        assertTrue(b.local.profiles.first().isEmpty())
+        assertTrue(b.signedIn.profiles.first().isEmpty())
+    }
+
+    @Test
+    fun offlineQueueSurvivesDenialButStaleGrantCannotReopenRevokedProfile() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val source = uploadOrigin()
+        val grant = guest(source)
+        val id = source.id
+        b.sharedSync(grant)
+        val initial = b.other.profiles.first().single()
+        b.other.change(initial, Change.Save(initial.entries.single().extra("Offline", 185)))
+        val changed = b.other.profiles.first().single()
+        val offline = changed.entries.single { it.note.en == "Offline" }
+        val pending = b.db.journal().pending(id).single()
+        val before = remote.heads()
+
+        val downgraded = grant.copy(rights = setOf(Right.VIEW), changed = 2_000L)
+        assertTrue(runCatching { b.sharedSync(downgraded, denied = true) }.isFailure)
+        val restricted = b.other.profiles.first().single()
+        assertEquals(downgraded.rights, restricted.rights)
+        assertTrue(runCatching { b.other.change(changed, Change.Save(offline.copy(amount = 999L))) }.isFailure)
+        assertEquals(listOf(pending), b.db.journal().pending(id))
+        assertEquals(before, remote.heads())
+
+        b.db.sync().block(grant.uid, grant.owner, id)
+        b.restart()
+        assertTrue(b.other.profiles.first().isEmpty())
+        assertTrue(runCatching { b.other.change(restricted, Change.Trash(offline, true)) }.isFailure)
+        for (stale in listOf(grant, downgraded)) {
+            runCatching { b.sharedSync(stale) }
+            assertTrue(b.other.profiles.first().isEmpty())
+            assertEquals(before, remote.heads())
+        }
+        assertEquals(listOf(pending), b.db.journal().pending(id))
+
+        val newGrant = grant.copy(changed = 3_000L, token = "b".repeat(64))
+        b.sharedSync(newGrant)
+        b.sharedSync(newGrant)
+        a.sync()
+        assertEquals(offline.id, a.profile(id).entries.single { it.note.en == "Offline" }.id)
+        assertTrue(b.db.journal().pending(id).isEmpty())
+        assertEquals(2, remote.commits.size)
+    }
+
     @Test
     fun oneFailedDownloadDoesNotMaskAnotherConflict() = runBlocking(Dispatchers.IO) {
         val id = paired()
@@ -278,6 +502,8 @@ private class RecordingRemote : Remote {
     private val records = mutableMapOf<String, MutableMap<String, Pair<Long, Fields>>>()
     val commits = mutableListOf<Set<String>>()
     val pulls = mutableListOf<Pull>()
+    override var journaled = false
+    private val history = mutableListOf<LedgerEvent>()
     var dropNextAck = false
     var breakAccountLink = false
     var corrupted = false
@@ -285,6 +511,28 @@ private class RecordingRemote : Remote {
     override fun watch(): Flow<Map<String, Head>> = heads
     override suspend fun heads() = heads.value
     override suspend fun admin() = true
+    override suspend fun events(id: String, since: Long, through: Long) =
+        history.filter { it.profileId == id && it.generation > since && it.generation <= through }
+
+    /** A second user's view of the same records. Access changes do not advance financial generations. */
+    fun asMember(grant: Participant, denied: Boolean): Remote = object : Remote by this {
+        override val member = grant
+        override suspend fun admin() = false
+        override suspend fun canCreate() = false
+        override suspend fun heads() = mapOf(grant.profile to
+            this@RecordingRemote.heads().getValue(grant.profile).copy(member = grant))
+
+        override suspend fun rows(id: String, head: Head, since: Long): Records {
+            check(id == grant.profile && head.member == grant)
+            return this@RecordingRemote.rows(id, head.copy(member = null), since)
+        }
+
+        override suspend fun push(id: String, base: Long, operation: String, count: Int, changes: Records): Head {
+            check(id == grant.profile)
+            if (denied) throw SecurityException("Access changed while offline")
+            return commit(grant.uid, id, base, operation, count, changes).copy(member = grant)
+        }
+    }
 
     override suspend fun rows(id: String, head: Head, since: Long): Map<String, Fields> {
         check(heads.value[id] == head)
@@ -300,6 +548,10 @@ private class RecordingRemote : Remote {
 
     override suspend fun push(
         id: String, base: Long, operation: String, count: Int, changes: Map<String, Fields>
+    ): Head = commit("owner-A", id, base, operation, count, changes)
+
+    private fun commit(
+        uid: String, id: String, base: Long, operation: String, count: Int, changes: Records
     ): Head {
         val previous = heads.value[id]
         val next = Head(base + 1, operation, count)
@@ -309,6 +561,15 @@ private class RecordingRemote : Remote {
         val rows = records[id].orEmpty().toMutableMap()
         changes.forEach { (key, data) -> rows[key] = next.generation to data.toMap() }
         check(count == rows.values.count { it.second.isNotEmpty() })
+        if (journaled) {
+            val entries = changes.filterKeys { it.startsWith("entries_") }
+            check(entries.size <= 3)
+            for ((key, data) in entries) {
+                val before = records[id]?.get(key)?.second
+                history += LedgerEvent(UUID.randomUUID().toString(), id, key.removePrefix("entries_"),
+                    uid, "", next.generation, before?.json(), data.json(), next.generation)
+            }
+        }
         records[id] = rows
         commits.add(changes.keys.toSet())
         heads.value = heads.value + (id to next)

@@ -46,8 +46,9 @@ class LedgerWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         if (!active()) return Result.success()
         val db = KeelDatabase.instance(applicationContext)
         return try {
-            if (db.sync().observe(uid).first().any { it.revision != it.binding.acknowledged }) {
-                SyncEngine(db, uid, FirestoreRemote(firestore, auth, uid), ::active).sync()
+            val group = SyncGroup(applicationContext, db, uid, FirestoreRemote(firestore, auth, uid), ::active)
+            if (group.checkpoints.first().any { it.revision != it.binding.acknowledged }) {
+                group.reconcile(group.heads())
             }
             Result.success()
         } catch (e: CancellationException) {
@@ -84,7 +85,8 @@ class CloudSession(
         private set
     private var changes: Job? = null
     private var uid: String? = null
-    private var engine: SyncEngine? = null
+    private var engine: SyncGroup? = null
+    val sharing get() = engine?.sharing
     @Volatile private var requests = Channel<Boolean>(Channel.CONFLATED)
 
     init {
@@ -99,19 +101,20 @@ class CloudSession(
         engine = null
         uid = user?.uid
         onSession(uid)
-        status = CloudStatus(email = user?.email, paused = user != null && app.paused(user.uid))
+        status = CloudStatus(uid = uid, email = user?.email, paused = user != null && app.paused(user.uid))
         if (user == null) return
         val owner = user.uid
         val firebase = FirebaseAuth.getInstance()
         val remote = remoteFor(firebase, owner)
         val channel = requests
-        val sync = SyncEngine(db, owner, remote) { firebase.currentUser?.uid == owner && requests === channel }
+        val sync = SyncGroup(app, db, owner, remote) { firebase.currentUser?.uid == owner && requests === channel }
         engine = sync
         changes = scope.launch {
             launch {
-                db.sync().observe(owner).distinctUntilChanged().collect { states ->
+                sync.checkpoints.distinctUntilChanged().collect { states ->
                     val pending = states.count { it.binding.acknowledged != it.revision }
                     status = status.copy(linked = states.map { it.binding.profileId }.toSet(), pending = pending,
+                        conflicts = status.conflicts.filter { c -> states.any { it.binding.profileId == c.profileId } },
                         storedConflicts = states.count { it.binding.conflictAt != null },
                         lastSuccess = states.mapNotNull { it.binding.successAt }.maxOrNull() ?: status.lastSuccess)
                     if (pending > 0 && !status.paused) {
@@ -121,14 +124,14 @@ class CloudSession(
                 }
             }
             var latest: Map<String, Head>? = null
-            if (!status.paused) launch {
-                remote.watch().retryWhen { _, attempt ->
+            launch {
+                sync.watch(status.paused).retryWhen { _, attempt ->
                     status = status.copy(failed = true, offline = !app.online())
                     delay(backoff(attempt))
                     true
                 }.collect {
                     latest = it
-                    channel.trySend(false)
+                    if (!status.paused) channel.trySend(false)
                 }
             }
             launch {
@@ -152,10 +155,10 @@ class CloudSession(
                 try {
                     if (!adminChecked || manual) {
                         val allowed = remote.admin()
-                        status = status.copy(admin = allowed)
+                        status = status.copy(admin = allowed, canCreate = allowed || remote.canCreate())
                         adminChecked = true
                     }
-                    val heads = if (manual || latest == null) remote.heads() else checkNotNull(latest)
+                    val heads = if (manual || latest == null) sync.heads() else checkNotNull(latest)
                     val conflicts = withContext(Dispatchers.Default) { sync.reconcile(heads) }
                     ensureActive()
                     status = status.copy(failed = false, syncing = false, offline = false, conflicts = conflicts,
@@ -186,7 +189,7 @@ class CloudSession(
     }
 
     suspend fun associate(profile: Profile) {
-        require(status.admin)
+        require(status.canCreate)
         checkNotNull(engine).link(profile)
         manual()
     }

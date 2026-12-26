@@ -22,7 +22,7 @@ class SyncEngine(
     private val dao = db.ledger()
 
     suspend fun link(profile: Profile) = writes.withLock {
-        require(active() && !profile.deleted && remote.admin())
+        require(active() && !profile.deleted && remote.canCreate())
         db.withTransaction {
             check(active())
             val row = requireNotNull(links.profile(profile.id))
@@ -37,7 +37,10 @@ class SyncEngine(
 
     suspend fun reconcile(heads: Map<String, Head>): List<Conflict> = writes.withLock {
         check(active())
-        val local = links.observe(uid).first().map { it.binding.profileId }
+        val local = links.observe(uid).first().filter {
+            it.binding.sharedOwner == remote.member?.owner &&
+                (remote.member == null || remote.member?.profile == it.binding.profileId)
+        }.map { it.binding.profileId }
         val conflicts = mutableListOf<Conflict>()
         var error: Exception? = null
         for (id in (local + heads.keys).distinct()) {
@@ -60,73 +63,121 @@ class SyncEngine(
 
     private suspend fun exchange(id: String, head: Head?): Conflict? {
         val current = db.withTransaction {
-            val row = links.profile(id)
-            val binding = links.binding(id)
-            if (row == null) null else {
-                require(binding != null && binding.uid == uid && binding.linked)
-                binding to dao.read(row)
-            }
+            val row = links.profile(id) ?: return@withTransaction null
+            val binding = requireNotNull(links.binding(id))
+            require(binding.uid == uid && binding.linked && binding.sharedOwner == remote.member?.owner)
+            binding to dao.read(row)
         }
         if (current == null) {
             val server = requireNotNull(head)
-            val full = remote.rows(id, server, 0).filterValues { it.isNotEmpty() }
-            require(full.size == server.count)
-            val incoming = full.snapshot(id)
+            val incoming = download(id, server)
+            val log = remote.events(id, 0, server.generation)
             db.withTransaction {
                 check(active() && links.profile(id) == null)
                 install(incoming)
-                links.put(Binding(id, uid, true).accepted(server, incoming))
+                log.forEach { db.journal().add(it) }
+                links.put(Binding(id, uid, true).withGrant(server.member).accepted(server, incoming))
             }
             return null
         }
         var (binding, snapshot) = current
         val generation = head?.generation ?: 0L
-        if (generation < binding.generation) return null // late listener callback
+        if (generation < binding.generation) return null
+        if (head != null && head.member != null) {
+            val updated = binding.withGrant(head.member)
+            if (binding != updated) db.withTransaction {
+                requireUnchanged(binding, snapshot)
+                links.put(updated)
+                binding = updated
+            }
+        }
+        check(!binding.blocked)
         if (head != null && head.operation == binding.pendingToken && generation == binding.generation + 1) {
-            // The previous commit reached the server but its acknowledgement did not reach Room.
             binding = acknowledge(binding, head)
         }
         val dirty = snapshot.row.audit.revision != binding.acknowledged
         if (head != null && generation > binding.generation) {
-            val delta = remote.rows(id, head, if (dirty) 0 else binding.generation)
-            val remoteRows = if (dirty) delta else snapshot.records() + delta
-            val latest = remoteRows.filterValues { it.isNotEmpty() }
-            check(latest.size == head.count)
-            val incoming = latest.snapshot(id)
+            val server = if (dirty) download(id, head) else {
+                val delta = remote.rows(id, head, binding.generation)
+                val rows = (snapshot.records() + delta).filterValues { it.isNotEmpty() }
+                require(rows.size == head.count)
+                rows.snapshot(id)
+            }
+            val log = remote.events(id, binding.historyCursor, generation)
+            val merge = if (dirty) mergeRows(snapshot.records(), server.records(), binding.baseline()) else null
+            var conflicts = merge?.conflicting.orEmpty()
+            val candidate = if (merge == null) server else try {
+                merge.rows.snapshot(id)
+            } catch (_: IllegalArgumentException) {
+                // Cross-record incompatibilities (e.g. two archives of the last accounts)
+                // must never replace the valid local ledger.
+                conflicts = merge.rows.keys.filterTo(mutableSetOf()) { merge.rows[it] != server.records()[it] }
+                null
+            }
             db.withTransaction {
                 requireUnchanged(binding, snapshot)
-                if (dirty) {
+                if (conflicts.isNotEmpty() || candidate == null) {
                     if (binding.conflictAt != generation) links.put(binding.copy(conflictAt = generation))
                 } else {
-                    val applied = incoming.after(snapshot)
+                    log.forEach { db.journal().add(it) }
+                    val applied = candidate.after(snapshot)
                     install(applied, snapshot)
-                    links.put(binding.accepted(head, applied))
+                    val accepted = binding.accepted(head, server)
+                    val outstanding = applied.records().fingerprints() != server.records().fingerprints() ||
+                        db.journal().pending(id).isNotEmpty()
+                    binding = accepted.copy(acknowledged = if (outstanding) 0 else applied.row.audit.revision)
+                    links.put(binding)
+                    snapshot = applied
                 }
             }
-            if (dirty) return Conflict(id, snapshot.domain(), incoming.domain(), generation)
-        } else if (dirty) {
-            val records = snapshot.records()
-            val stamps = records.stamps()
-            val prior = binding.stamps.lines().filter(String::isNotEmpty).associate {
-                it.substringBefore(':') to it.substringAfter(':')
-            }
-            val changes = records.filter { (key, row) ->
-                key.startsWith("profiles_") || prior[key] != row.stamp()
-            } + (prior.keys - records.keys).associateWith { emptyMap<String, Any?>() }
-            val uploading = binding.copy(
-                pendingToken = if (binding.attempted == snapshot.row.audit.revision)
-                    binding.pendingToken ?: newId() else newId(),
-                attempted = snapshot.row.audit.revision, attemptedStamps = stamps
-            )
-            db.withTransaction {
-                requireUnchanged(binding, snapshot)
-                if (binding != uploading) links.put(uploading)
-            }
-            check(active())
-            val next = remote.push(id, generation, checkNotNull(uploading.pendingToken), records.size, changes)
-            acknowledge(uploading, next)
+            if (conflicts.isNotEmpty() || candidate == null) return Conflict(id, snapshot.domain(),
+                server.domain(), generation, conflicts, binding.sharedOwner != null)
+        }
+        while (snapshot.row.audit.revision != binding.acknowledged) {
+            binding = upload(binding, snapshot)
         }
         return null
+    }
+
+    private suspend fun download(id: String, head: Head): Snapshot {
+        val full = remote.rows(id, head, 0).filterValues { it.isNotEmpty() }
+        check(full.size == head.count)
+        return full.snapshot(id)
+    }
+
+    private suspend fun upload(binding: Binding, snapshot: Snapshot): Binding {
+        val id = binding.profileId
+        val records = snapshot.records()
+        val prior = binding.baseline()
+        val changes = records.filter { (key, row) ->
+            key.startsWith("profiles_") || row.modifiedSince(prior[key])
+        }.toMutableMap()
+        val pending = db.journal().pending(id)
+        // Each intermediate offline edit is committed separately from the next edit to that
+        // entry. Three receipts per transaction fit the rules' cross-document access budget.
+        val take = if (remote.journaled) pending.distinctBy { it.entryId }.take(3) else pending
+        val partial = if (remote.journaled) {
+            val selected = take.mapTo(mutableSetOf()) { "entries_${it.entryId}" }
+            val keys = changes.keys.filter { it.startsWith("entries_") }
+            selected.addAll(keys.filterNot { it in selected }.take(3 - selected.size))
+            for (key in keys) if (key !in selected) changes.remove(key)
+            take.forEach { changes["entries_${it.entryId}"] = it.afterJson.fields() }
+            keys.any { it !in selected } || take.size != pending.size
+        } else false
+        val stamps = prior + changes.fingerprints()
+        val uploading = binding.copy(
+            pendingToken = if (binding.pendingToken != null && binding.attemptedStamps == stamps.encoded())
+                binding.pendingToken else newId(),
+            attempted = if (partial) 0 else snapshot.row.audit.revision, attemptedStamps = stamps.encoded(),
+            attemptedEvents = take.joinToString(",") { it.seq.toString() }
+        )
+        db.withTransaction {
+            requireUnchanged(binding, snapshot)
+            if (binding != uploading) links.put(uploading)
+        }
+        check(active())
+        val next = remote.push(id, binding.generation, checkNotNull(uploading.pendingToken), stamps.size, changes)
+        return acknowledge(uploading, next)
     }
 
     private suspend fun requireUnchanged(binding: Binding, snapshot: Snapshot) {
@@ -134,46 +185,86 @@ class SyncEngine(
         check(links.profile(binding.profileId)?.audit?.revision == snapshot.row.audit.revision)
     }
 
-    private suspend fun acknowledge(binding: Binding, head: Head): Binding = db.withTransaction {
-        check(binding.uid == uid && binding == links.binding(binding.profileId))
-        check(head.operation == binding.pendingToken && head.generation == binding.generation + 1)
-        binding.copy(generation = head.generation, acknowledged = binding.attempted,
-            stamps = binding.attemptedStamps, pendingToken = null, attempted = 0, attemptedStamps = "",
-            conflictAt = null, successAt = System.currentTimeMillis()).also { links.put(it) }
+    private suspend fun acknowledge(binding: Binding, head: Head): Binding {
+        val events = remote.events(binding.profileId, binding.historyCursor, head.generation)
+        return db.withTransaction {
+            check(active() && binding.uid == uid && binding == links.binding(binding.profileId))
+            check(head.operation == binding.pendingToken && head.generation == binding.generation + 1)
+            val receipts = binding.attemptedEvents.orEmpty().split(',').mapNotNull(String::toLongOrNull)
+            if (remote.journaled) check(events.size >= receipts.size)
+            receipts.chunked(500).forEach { db.journal().acknowledge(binding.profileId, it) }
+            events.forEach { db.journal().add(it) }
+            binding.copy(generation = head.generation, acknowledged = binding.attempted,
+                stamps = binding.attemptedStamps, pendingToken = null, attempted = 0, attemptedStamps = "",
+                attemptedEvents = null, historyCursor = head.generation,
+                conflictAt = null, successAt = System.currentTimeMillis()).also { links.put(it) }
+        }
     }
 
     private fun Binding.accepted(head: Head, snapshot: Snapshot) = copy(
         generation = head.generation, acknowledged = snapshot.row.audit.revision,
-        stamps = snapshot.records().stamps(), pendingToken = null, attempted = 0,
-        attemptedStamps = "", successAt = System.currentTimeMillis(), conflictAt = null
+        stamps = snapshot.records().fingerprints().encoded(), pendingToken = null, attempted = 0,
+        attemptedStamps = "", attemptedEvents = null, historyCursor = head.generation,
+        successAt = System.currentTimeMillis(), conflictAt = null
     )
 
     suspend fun resolve(conflict: Conflict, keepLocal: Boolean) = writes.withLock {
         val id = conflict.profileId
         val head = requireNotNull(remote.heads()[id])
         check(active() && head.generation == conflict.generation)
-        val records = remote.rows(id, head, 0).filterValues { it.isNotEmpty() }
-        check(records.size == head.count)
-        val server = records.snapshot(id)
+        val server = download(id, head)
+        val original = requireNotNull(links.binding(id))
+        val events = remote.events(id, original.historyCursor, head.generation)
         db.withTransaction {
-            val binding = requireNotNull(links.binding(id))
-            check(binding.uid == uid && binding.conflictAt == head.generation)
+            check(original.uid == uid && !original.blocked && original.conflictAt == head.generation)
             val local = dao.read(requireNotNull(links.profile(id)))
-            requireUnchanged(binding, local)
+            requireUnchanged(original, local)
             check(local.row.audit.revision == conflict.local.revision)
-            // Always retain the other version in the same user's private offline space.
-            val backup = (if (keepLocal) server else local).fork()
-            install(backup)
-            links.put(Binding(backup.row.id, uid))
-            if (keepLocal) {
-                links.put(binding.accepted(head, server).copy(acknowledged = 0, successAt = binding.successAt,
-                    stamps = records.keys.joinToString("\n") { "$it:rewrite" }))
-            } else {
-                val applied = server.after(local)
-                install(applied, local)
-                links.put(binding.accepted(head, applied))
+            val incoming = server.records()
+            val combined = mergeRows(local.records(), incoming, original.baseline()).rows.toMutableMap()
+            events.forEach { db.journal().add(it) }
+            for (key in conflict.keys) {
+                val old = incoming[key]
+                if (key.startsWith("entries_")) db.journal().supersede(id, key.substringAfter('_'))
+                if (!keepLocal) {
+                    if (old == null) combined.remove(key) else combined[key] = old
+                } else if (old != null && key in combined) {
+                    val chosen = combined.getValue(key)
+                    combined[key] = if (key.startsWith("entries_") && remote.journaled)
+                        rebase(id, old, chosen)
+                    else chosen + ("revision" to Math.incrementExact(maxOf(old["revision"] as Long, chosen["revision"] as Long)))
+                }
             }
+            // Shared data must never become a private copy that bypasses later revocation.
+            if (original.sharedOwner == null) {
+                val backup = (if (keepLocal) server else local).fork()
+                install(backup)
+                links.put(Binding(backup.row.id, uid))
+            }
+            val applied = combined.snapshot(id).after(local)
+            install(applied, local)
+            val pending = applied.records().fingerprints() != incoming.fingerprints() ||
+                db.journal().pending(id).isNotEmpty()
+            links.put(original.accepted(head, server).copy(acknowledged = if (pending) 0 else applied.row.audit.revision))
         }
+    }
+
+    private suspend fun rebase(id: String, old: Fields, chosen: Fields): Fields {
+        var current = old
+        val entry = chosen.getValue("id") as String
+        suspend fun stage(fields: Fields) {
+            val next = fields + mapOf("revision" to Math.incrementExact(maxOf(
+                current["revision"] as Long, chosen["revision"] as Long)),
+                "updatedBy" to chosen["updatedBy"], "updatedAt" to System.currentTimeMillis())
+            db.journal().add(LedgerEvent(newId(), id, entry, uid, "", System.currentTimeMillis(),
+                current.json(), next.json(), 0))
+            current = next
+        }
+        if (current["deletedAt"] != null) stage(current + ("deletedAt" to null))
+        val activeVersion = chosen + ("deletedAt" to null)
+        if (activeVersion.content() != current.content()) stage(activeVersion)
+        if (chosen["deletedAt"] != null) stage(chosen)
+        return current
     }
 
     private fun Snapshot.after(previous: Snapshot): Snapshot {
@@ -214,9 +305,6 @@ class SyncEngine(
         private val writes = Mutex()
     }
 }
-
-private fun Fields.stamp() = "${getValue("revision")},${getValue("updatedAt")}"
-private fun Records.stamps() = entries.joinToString("\n") { (key, row) -> "$key:${row.stamp()}" }
 
 private fun Snapshot.fork(): Snapshot {
     val records = records()

@@ -26,9 +26,7 @@
     <string name="spent_of">Потрачено %1$s из %2$s</string>
     <string name="recent">Последние операции</string>
     <string name="all_entries">Все</string>
-    <string name="members">Участники</string>
     <string name="date">Дата</string>
-    <string name="payer">Участник</string>
     <string name="note">Заметка</string>
     <string name="category">Категория</string>
     <string name="account">Счёт</string>
@@ -52,7 +50,7 @@
     <string name="lang_en">Английский</string>
     <string name="lang_ru">Русский</string>
     <string name="future">В планах</string>
-    <string name="planned">Приглашения участников, права доступа и история изменений</string>
+    <string name="planned">Автоматические курсы валют, расширенные бюджеты и регулярные операции</string>
     <string name="edit_profile">Переименовать профиль</string>
     <string name="new_profile">Создать профиль</string>
     <string name="new_account">Добавить счёт</string>

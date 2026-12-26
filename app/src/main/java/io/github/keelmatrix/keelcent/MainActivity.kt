@@ -20,7 +20,8 @@ class MainActivity : ComponentActivity() {
 
     override fun attachBaseContext(newBase: Context) {
         // Dialogs and popups create separate composition roots from the activity context.
-        appliedLanguage = newBase.interfacePreferences.savedLanguage
+        val uid = newBase.interfacePreferences.getString("activeIdentity", null)
+        appliedLanguage = newBase.personalPreferences(uid).savedLanguage
         val locale = when (appliedLanguage) {
             Language.SYSTEM -> newBase.resources.configuration.locales[0]
                 .takeIf { it.language == "ru" } ?: Locale.US

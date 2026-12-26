@@ -92,7 +92,7 @@ fun AddTransaction(
         mutableStateOf(editing?.time ?: LocalTime.now().withSecond(0).withNano(0))
     }
     val zone = rememberSaveable { editing?.zone ?: ZoneId.systemDefault().id }
-    var member by rememberSaveable { mutableStateOf(initial?.memberId ?: members.firstOrNull()?.id) }
+    var member by rememberSaveable { mutableStateOf(initial?.memberId ?: members.firstOrNull { it.id == profile.payerId }?.id ?: members.firstOrNull()?.id) }
     var from by rememberSaveable { mutableStateOf(initial?.accountId ?: firstAccount) }
     var to by rememberSaveable {
         mutableStateOf(initial?.toAccountId ?: accounts.firstOrNull { it.id != from }?.id)

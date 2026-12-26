@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.keelmatrix.keelcent.KeelViewModel
 import io.github.keelmatrix.keelcent.R
+import io.github.keelmatrix.keelcent.cloud.Right
 import io.github.keelmatrix.keelcent.data.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalFocusManager
@@ -147,8 +148,9 @@ internal fun ManageCurrency(model: KeelViewModel) {
     val profile = model.active
     val prefs = model.preferences
     Spacer(Modifier.height(8.dp))
-    CurrencyPicker(R.string.mg_profile_currency, profile.unit, !model.busy) {
-        if (profile.unit != it) model.currency(it)
+    val canEdit = Right.SETTINGS in profile.rights
+    CurrencyPicker(R.string.mg_profile_currency, profile.unit, canEdit && !model.busy) {
+        if (canEdit && profile.unit != it) model.currency(it)
     }
     ManagementHint(
         stringResource(R.string.mg_currency_info),

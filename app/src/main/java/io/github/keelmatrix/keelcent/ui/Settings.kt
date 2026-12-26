@@ -17,6 +17,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.keelmatrix.keelcent.R
+import io.github.keelmatrix.keelcent.cloud.Right
 import io.github.keelmatrix.keelcent.data.*
 import io.github.keelmatrix.keelcent.Appearance
 import io.github.keelmatrix.keelcent.KeelViewModel
@@ -63,7 +64,7 @@ fun Settings(
             Setting(Panel.PROFILES, Icons.Rounded.Groups, profile.name.localized(), open)
             Setting(Panel.ACCOUNTS, Icons.Rounded.AccountBalanceWallet, profile.activeAccounts.size.toString(), open)
             Setting(Panel.PAYERS, Icons.Rounded.Group, profile.activeMembers.size.toString(), open)
-            Setting(Panel.CATEGORIES, Icons.Rounded.Widgets, "", open)
+            if (Right.CATEGORIES in profile.rights) Setting(Panel.CATEGORIES, Icons.Rounded.Widgets, "", open)
             Setting(Panel.BUDGETS, Icons.Rounded.DonutLarge, "", open)
             Setting(Panel.CURRENCY, Icons.Rounded.CurrencyExchange, profile.unit.name, open)
             Setting(Panel.TRASH, Icons.Rounded.DeleteOutline, profile.trash.size.toString(), open)
@@ -118,7 +119,8 @@ fun Manage(panel: Panel, model: KeelViewModel, close: () -> Unit, onProfile: (St
         when (panel) {
             Panel.PROFILES -> ManageProfiles(model, onProfile, close)
             Panel.ACCOUNTS -> ManageAccounts(model)
-            Panel.CATEGORIES -> ManageCategories(model)
+            Panel.CATEGORIES -> if (Right.CATEGORIES in model.active.rights) ManageCategories(model)
+                else ManagementHint(stringResource(R.string.co_unavailable))
             Panel.PAYERS -> ManagePayers(model)
             Panel.CURRENCY -> ManageCurrency(model)
             Panel.APPEARANCE, Panel.LANGUAGE -> ManagePreferences(panel, model, close)

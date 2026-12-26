@@ -25,7 +25,7 @@
     <string name="cl_switch">Switch Google account</string>
     <string name="cl_sign_out">Sign out</string>
     <string name="cl_sign_out_hint">Signing out hides your private profiles. To access them or sync pending changes, sign in with the same account.</string>
-    <string name="cl_admin_only">Only an administrator can link a new profile. You can keep using this one offline.</string>
+    <string name="cl_admin_only">Linking requires permission to create cloud profiles. You can keep using this one offline.</string>
     <string name="cl_link">Link this profile</string>
     <string name="cl_link_title">Upload “%1$s”?</string>
     <string name="cl_link_body">This links “%1$s” to %2$s. All financial records, notes, payer names, archived items and Trash will sync to the cloud. The profile will only be visible when signed in to this account.</string>
@@ -39,8 +39,10 @@
     <string name="cl_paused_hint">Changes stay on this device until you sync manually or resume automatic sync.</string>
     <string name="cl_now">Sync now</string>
     <string name="cl_review">Review conflict in “%1$s”</string>
-    <string name="cl_choose">Choose a profile version</string>
-    <string name="cl_recovery">Your selection will replace the linked profile on all devices. The other version will remain as a private recovery copy on this device.</string>
+    <string name="cl_choose">Resolve conflicting edits</string>
+    <string name="cl_merge">Independent edits merge automatically. Choose which version to keep for the conflicting records.</string>
+    <string name="cl_recovery">As the owner, you will keep a private recovery copy of the other version on this device.</string>
+    <string name="cl_shared_history">Unsent transaction edits will be marked in history while you have access to this profile.</string>
     <string name="cl_device">This device</string>
     <string name="cl_server">Cloud</string>
     <string name="cl_deleted">Deleted</string>

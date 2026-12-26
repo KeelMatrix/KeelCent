@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.keelmatrix.keelcent.R
+import io.github.keelmatrix.keelcent.cloud.Right
 import io.github.keelmatrix.keelcent.data.*
 import java.math.BigDecimal
 import java.text.NumberFormat
@@ -81,7 +82,8 @@ fun Budgets(
     val month = YearMonth.from(today)
     val sections = remember(profile, month) { profile.budgetSections(month) }
     val categories = sections.flatMap { it.categories }
-    var editing by rememberSaveable(profile.id) { mutableStateOf<String?>(null) }
+    val canEdit = Right.BUDGETS in profile.rights
+    var editing by rememberSaveable(profile.id, canEdit) { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -131,7 +133,7 @@ fun Budgets(
                             BudgetRow(
                                 category, section.spent.getValue(category), profile.budgets[category] ?: 0L, section.unit,
                                 onOpen = { onDrill(HistoryFilter(month, Kind.EXPENSE, category, unit = section.unit)) },
-                                onEdit = { editing = category.id }
+                                onEdit = if (canEdit) ({ editing = category.id }) else null
                             )
                             if (missing > 0) {
                                 MissingConversions(missing, section.unit, Modifier.padding(horizontal = 14.dp)) {
@@ -144,7 +146,7 @@ fun Budgets(
             }
         }
     }
-    editing?.let { id ->
+    if (canEdit) editing?.let { id ->
         val category = categories.firstOrNull { it.id == id && !it.archived }
         val target = category?.let { Triple(it, profile.budgets[it], profile.budgetUnit(it)) }
         if (staleEditor(target) { editing = null } || category == null) return@let
@@ -226,7 +228,7 @@ private fun RowScope.BudgetMetric(label: String, amount: String, align: TextAlig
 
 @Composable
 private fun BudgetRow(
-    category: Category, spent: Long, limit: Long, unit: MoneyUnit, onOpen: () -> Unit, onEdit: () -> Unit
+    category: Category, spent: Long, limit: Long, unit: MoneyUnit, onOpen: () -> Unit, onEdit: (() -> Unit)?
 ) {
     Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -264,7 +266,7 @@ private fun BudgetRow(
                 }
             }
         }
-        if (!category.archived) IconButton(onClick = onEdit) {
+        if (!category.archived && onEdit != null) IconButton(onClick = onEdit) {
             Icon(
                 Icons.Outlined.Edit, stringResource(R.string.budget_edit, category.label()),
                 Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant

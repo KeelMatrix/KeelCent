@@ -18,8 +18,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.keelmatrix.keelcent.KeelViewModel
 import io.github.keelmatrix.keelcent.R
 import io.github.keelmatrix.keelcent.data.*
+import io.github.keelmatrix.keelcent.storage.can
 import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
@@ -43,6 +45,12 @@ private fun Entry.value() =
         Kind.INCOME -> "+"
         Kind.TRANSFER -> ""
     } + money(amount, unit)
+
+private fun Kind.memberRole() = when (this) {
+    Kind.EXPENSE -> R.string.add_payer
+    Kind.INCOME -> R.string.add_recipient
+    Kind.TRANSFER -> R.string.add_member
+}
 
 @Composable
 fun TransactionRow(
@@ -104,6 +112,7 @@ fun TransactionRow(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EntryDetails(
+    model: KeelViewModel,
     profile: Profile,
     entry: Entry,
     onEdit: () -> Unit,
@@ -111,8 +120,11 @@ fun EntryDetails(
     onDelete: () -> Unit,
     close: () -> Unit,
 ) {
-    var confirming by rememberSaveable(entry.id) { mutableStateOf(false) }
-    if (confirming) {
+    val canEdit = profile.can(Change.Save(entry))
+    val canDuplicate = profile.can(Change.Save(entry.copy(id = "")))
+    val canDelete = profile.can(Change.Trash(entry, true))
+    var confirming by rememberSaveable(entry.id, entry.revision, canDelete) { mutableStateOf(false) }
+    if (confirming && canDelete) {
         AlertDialog(onDismissRequest = { confirming = false },
             title = { Text(stringResource(R.string.tx_confirm_delete)) },
             text = { Text(stringResource(R.string.tx_confirm_delete_body,
@@ -143,27 +155,23 @@ fun EntryDetails(
             Detail(R.string.date, displayDate(entry.date))
             Detail(R.string.tx_time, entry.time.format(DateTimeFormatter.ofPattern("HH:mm", appLocale())) +
                 " · " + entry.zone)
-            val member = when (entry.kind) {
-                Kind.EXPENSE -> R.string.payer
-                Kind.INCOME -> R.string.add_recipient
-                Kind.TRANSFER -> R.string.add_member
-            }
-            Detail(member, profile.members.first { it.id == entry.memberId }.name.localized())
+            Detail(entry.kind.memberRole(), profile.members.first { it.id == entry.memberId }.name.localized())
             ConversionDetails(profile, entry)
             val note = entry.note.localized()
             if (note.isNotBlank()) Detail(R.string.note, note)
-            Spacer(Modifier.height(16.dp))
+            EntryHistory(model, profile, entry)
+            Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalButton(onClick = onEdit, modifier = Modifier.weight(1f),
+                if (canEdit) FilledTonalButton(onClick = onEdit, modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(6.dp)) {
                     Text(stringResource(R.string.tx_edit), textAlign = TextAlign.Center)
                 }
-                OutlinedButton(onClick = onDuplicate, modifier = Modifier.weight(1f),
+                if (canDuplicate) OutlinedButton(onClick = onDuplicate, modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(6.dp)) {
                     Text(stringResource(R.string.tx_duplicate), textAlign = TextAlign.Center)
                 }
-                IconButton(onClick = { confirming = true }) {
+                if (canDelete) IconButton(onClick = { confirming = true }) {
                     Icon(Icons.Rounded.Delete, stringResource(R.string.tx_delete),
                         tint = MaterialTheme.colorScheme.error)
                 }
@@ -173,31 +181,35 @@ fun EntryDetails(
 }
 
 @Composable
-fun Trash(profile: Profile, onRestore: (Entry) -> Unit, onBack: () -> Unit) {
+fun Trash(model: KeelViewModel, profile: Profile, onRestore: (Entry) -> Unit, onBack: () -> Unit) {
     var selected by rememberSaveable(profile.id) { mutableStateOf<String?>(null) }
     val entry = profile.trash.find { it.id == selected }
     if (entry != null) {
+        val canRestore = profile.can(Change.Trash(entry, false))
         AlertDialog(
             onDismissRequest = { selected = null },
-            title = { Text(stringResource(R.string.tx_confirm_restore)) },
+            title = { Text(stringResource(if (canRestore) R.string.tx_confirm_restore else R.string.tx_trash)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(entry.category.transactionLabel(profile), fontWeight = FontWeight.SemiBold)
                     Detail(R.string.date, displayDate(entry.date))
                     Detail(R.string.tx_time, entry.time.format(DateTimeFormatter.ofPattern("HH:mm", appLocale())))
                     ConversionDetails(profile, entry)
-                    Detail(R.string.add_member, profile.members.first { it.id == entry.memberId }.name.localized())
+                    Detail(entry.kind.memberRole(), profile.members.first { it.id == entry.memberId }.name.localized())
                     if (entry.note.en.isNotBlank()) Detail(R.string.note, entry.note.localized())
                     Text(entry.value(), style = MaterialTheme.typography.titleLarge, color = entry.kind.color())
+                    EntryHistory(model, profile, entry)
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selected = null; onRestore(entry) }) {
+                if (canRestore) TextButton(onClick = { selected = null; onRestore(entry) }) {
                     Text(stringResource(R.string.tx_restore))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { selected = null }) { Text(stringResource(R.string.add_cancel)) }
+                TextButton(onClick = { selected = null }) {
+                    Text(stringResource(if (canRestore) R.string.add_cancel else R.string.close))
+                }
             })
     }
 
@@ -211,7 +223,12 @@ fun Trash(profile: Profile, onRestore: (Entry) -> Unit, onBack: () -> Unit) {
         }
         LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
             item {
-                Text(stringResource(if (profile.trash.isEmpty()) R.string.tx_empty_trash else R.string.tx_trash_hint),
+                val hint = when {
+                    profile.trash.isEmpty() -> R.string.tx_empty_trash
+                    profile.trash.all { profile.can(Change.Trash(it, false)) } -> R.string.tx_trash_hint
+                    else -> R.string.jh_trash_hint
+                }
+                Text(stringResource(hint),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(profile.trash, key = { it.id }) { item ->
@@ -258,7 +275,7 @@ private fun ConversionDetails(profile: Profile, entry: Entry) {
 }
 
 @Composable
-private fun Detail(label: Int, value: String) {
+internal fun Detail(label: Int, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(label), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, Modifier.weight(1f), fontWeight = FontWeight.Medium, textAlign = TextAlign.End)

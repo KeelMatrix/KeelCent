@@ -20,8 +20,8 @@ android {
         minSdk = 29
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.4.0"
         buildConfigField("boolean", "CLOUD_CONFIGURED", configured.toString())
         if (!configured) resValue("string", "default_web_client_id", "")
     }
@@ -69,6 +69,7 @@ room { schemaDirectory("$projectDir/schemas") }
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.zxing:core:3.5.4")
     implementation("com.google.firebase:firebase-firestore")
     implementation("androidx.credentials:credentials:1.6.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.6.0")

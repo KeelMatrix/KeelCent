@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.keelmatrix.keelcent.R
+import io.github.keelmatrix.keelcent.cloud.Right
 import io.github.keelmatrix.keelcent.data.*
 import java.time.LocalDate
 import java.time.YearMonth
@@ -60,7 +61,7 @@ fun Home(
                 }
                 cloudAction()
                 Row(Modifier.heightIn(min = 48.dp).clip(CircleShape)
-                    .clickable(onClickLabel = stringResource(R.string.members)) { onPanel(Panel.PAYERS) },
+                    .clickable(onClickLabel = stringResource(R.string.mg_local_people)) { onPanel(Panel.PAYERS) },
                     horizontalArrangement = Arrangement.spacedBy((-7).dp), verticalAlignment = Alignment.CenterVertically) {
                     profile.activeMembers.take(3).forEach { person ->
                         Box(Modifier.background(MaterialTheme.colorScheme.background, CircleShape).padding(2.dp)) {
@@ -76,7 +77,7 @@ fun Home(
                     if (budgets.isEmpty()) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onPanel(Panel.BUDGETS) },
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.no_budget), Modifier.weight(1f),
+                            Text(stringResource(if (Right.BUDGETS in profile.rights) R.string.no_budget else R.string.budgets), Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleMedium)
                             Icon(Icons.Rounded.ChevronRight, stringResource(R.string.budgets),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -110,7 +111,7 @@ fun Home(
         }
         item {
             Spacer(Modifier.height(20.dp))
-            Text(stringResource(R.string.members), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.mg_local_people), style = MaterialTheme.typography.titleMedium)
             profile.activeMembers.forEach { member ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                     .clickable { onFilter(HistoryFilter(memberId = member.id)) }.heightIn(min = 56.dp),

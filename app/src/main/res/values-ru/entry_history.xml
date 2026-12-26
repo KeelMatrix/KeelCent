@@ -1,0 +1,25 @@
+<resources>
+    <string name="jh_recorded">Кто записал</string>
+    <string name="jh_device">На этом устройстве</string>
+    <string name="jh_unknown">Автор неизвестен</string>
+    <string name="jh_legacy">Операция создана до начала доступной истории. Автор операции и более ранние изменения неизвестны.</string>
+    <string name="jh_history">История изменений</string>
+    <string name="jh_trash_hint">Нажмите на операцию, чтобы посмотреть подробности и историю изменений.</string>
+    <string name="jh_created">Создание</string>
+    <string name="jh_edited">Изменение</string>
+    <string name="jh_deleted">Перемещение в корзину</string>
+    <string name="jh_restored">Восстановление</string>
+    <string name="jh_local">Только на этом устройстве</string>
+    <string name="jh_pending">Ожидает синхронизации</string>
+    <string name="jh_superseded">Локальное изменение заменено</string>
+    <string name="jh_type">Тип операции</string>
+    <string name="jh_value">Сумма</string>
+    <string name="jh_zone">Часовой пояс</string>
+    <string name="jh_quotes">Суммы после пересчёта</string>
+    <string name="jh_state">Статус</string>
+    <string name="jh_active">Активна</string>
+    <string name="jh_none">Не указано</string>
+    <string name="jh_unavailable">Нет данных</string>
+    <string name="jh_same">Видимые поля не изменились.</string>
+    <string name="jh_change_readout">%1$s. Было %2$s. Стало %3$s.</string>
+</resources>

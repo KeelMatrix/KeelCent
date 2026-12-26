@@ -26,9 +26,7 @@
     <string name="spent_of">%1$s of %2$s spent</string>
     <string name="recent">Recent transactions</string>
     <string name="all_entries">View all</string>
-    <string name="members">Members</string>
     <string name="date">Date</string>
-    <string name="payer">Member</string>
     <string name="note">Note</string>
     <string name="category">Category</string>
     <string name="account">Account</string>
@@ -52,7 +50,7 @@
     <string name="lang_en">English</string>
     <string name="lang_ru">Russian</string>
     <string name="future">Coming later</string>
-    <string name="planned">Invitations, member permissions and change history</string>
+    <string name="planned">Automatic exchange rates, advanced budgets and recurring transactions</string>
     <string name="edit_profile">Rename profile</string>
     <string name="new_profile">Create profile</string>
     <string name="new_account">Add account</string>

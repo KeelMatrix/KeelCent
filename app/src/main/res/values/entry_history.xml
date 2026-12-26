@@ -1,0 +1,25 @@
+<resources>
+    <string name="jh_recorded">Recorded by</string>
+    <string name="jh_device">On this device</string>
+    <string name="jh_unknown">Creator unknown</string>
+    <string name="jh_legacy">This transaction predates its available history. Earlier changes and the original recorder are unknown.</string>
+    <string name="jh_history">Change history</string>
+    <string name="jh_trash_hint">Tap a transaction for details and change history.</string>
+    <string name="jh_created">Created</string>
+    <string name="jh_edited">Edited</string>
+    <string name="jh_deleted">Moved to Trash</string>
+    <string name="jh_restored">Restored</string>
+    <string name="jh_local">Private on this device</string>
+    <string name="jh_pending">Pending sync</string>
+    <string name="jh_superseded">Superseded local change</string>
+    <string name="jh_type">Transaction type</string>
+    <string name="jh_value">Amount</string>
+    <string name="jh_zone">Time zone</string>
+    <string name="jh_quotes">Converted amounts</string>
+    <string name="jh_state">Status</string>
+    <string name="jh_active">Active</string>
+    <string name="jh_none">None</string>
+    <string name="jh_unavailable">Unavailable</string>
+    <string name="jh_same">No visible fields changed.</string>
+    <string name="jh_change_readout">%1$s. Previously %2$s. Now %3$s.</string>
+</resources>

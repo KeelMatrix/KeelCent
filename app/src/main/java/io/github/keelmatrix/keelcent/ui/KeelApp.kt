@@ -28,6 +28,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.semantics.Role
 import io.github.keelmatrix.keelcent.KeelViewModel
+import io.github.keelmatrix.keelcent.cloud.Right
 import kotlinx.coroutines.launch
 
 enum class Page(val title: Int, val icon: ImageVector) {
@@ -61,7 +62,7 @@ fun KeelApp(model: KeelViewModel) {
                 }
             }
         }
-    } else key(current.id) { Workspace(model, current) }
+    } else key(current.id, current.rights) { Workspace(model, current) }
 }
 
 @Composable
@@ -115,7 +116,7 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                 bottomBar = {
                     if (!adding) BottomTabs(
                         current = if (drill != null) Page.HISTORY else tab,
-                        onTab = ::navigate, onAdd = { startEntry() }
+                        onTab = ::navigate, onAdd = if (Right.CREATE in profile.rights) ({ startEntry() }) else null
                     )
                 }
             ) { padding ->
@@ -138,7 +139,7 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                             }
                         }
                         drill != null -> History(profile, today, drill!!, { entryId = it.id }, ::back)
-                        panel == Panel.TRASH -> Trash(profile, { model.trash(it, false) }, ::back)
+                        panel == Panel.TRASH -> Trash(model, profile, { model.trash(it, false) }, ::back)
                         panel == Panel.BUDGETS -> Budgets(profile, today, model::setBudget, {
                             drill = it
                         }, ::back)
@@ -172,7 +173,7 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                     }
                     entryId?.let { id ->
                         profile.entries.find { it.id == id }?.let { entry ->
-                            EntryDetails(profile, entry, { startEntry(entry) }, { startEntry(entry, true) }, {
+                            EntryDetails(model, profile, entry, { startEntry(entry) }, { startEntry(entry, true) }, {
                                 model.trash(entry, true)
                                 entryId = null
                             }) { entryId = null }
@@ -185,14 +186,14 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
 }
 
 @Composable
-internal fun BottomTabs(current: Page, onTab: (Page) -> Unit, onAdd: () -> Unit) {
+internal fun BottomTabs(current: Page, onTab: (Page) -> Unit, onAdd: (() -> Unit)?) {
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             Row(Modifier.fillMaxWidth().navigationBarsPadding().heightIn(min = 74.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Page.entries.forEach { page ->
-                    if (page == Page.REPORTS) {
+                    if (page == Page.REPORTS && onAdd != null) {
                         Box(Modifier.width(64.dp), contentAlignment = Alignment.Center) {
                             FloatingActionButton(
                                 onClick = onAdd, shape = CircleShape, containerColor = Indigo,

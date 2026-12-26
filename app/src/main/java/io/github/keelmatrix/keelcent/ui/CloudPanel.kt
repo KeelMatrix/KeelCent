@@ -111,6 +111,7 @@ fun CloudPanel(model: KeelViewModel, compact: Boolean = false, hideEmail: Boolea
                 Icon(Icons.Rounded.ChevronRight, stringResource(R.string.cl_title))
             }
         }
+        if (!compact) CollaborationAction(model)
         if (open) {
             ModalBottomSheet(onDismissRequest = { open = false },
                 containerColor = MaterialTheme.colorScheme.surface,
@@ -126,6 +127,7 @@ fun CloudPanel(model: KeelViewModel, compact: Boolean = false, hideEmail: Boolea
                     }
                     Text(email, fontWeight = FontWeight.SemiBold)
                     if (status.admin) ManagementHint(stringResource(R.string.cl_admin))
+                    if (compact) CollaborationAction(model)
                     if (profile != null) {
                         Association(model, profile, status, email)
                     }
@@ -212,7 +214,7 @@ private fun Association(model: KeelViewModel, profile: Profile, status: CloudSta
     Text(name, fontWeight = FontWeight.SemiBold)
     if (profile.id in status.linked) {
         ManagementHint(stringResource(R.string.cl_linked))
-    } else if (!status.admin) {
+    } else if (!status.canCreate && !status.admin) {
         ManagementHint(stringResource(R.string.cl_admin_only))
     } else {
         var confirming by remember(profile.id, profile.revision) { mutableStateOf(false) }
@@ -273,10 +275,11 @@ private fun ConflictAction(conflict: Conflict, enabled: Boolean, model: KeelView
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ManagementHint(stringResource(R.string.cl_recovery))
+                ManagementHint(stringResource(R.string.cl_merge))
+                ManagementHint(stringResource(if (conflict.shared) R.string.cl_shared_history else R.string.cl_recovery))
                 Version(conflict.local, R.string.cl_device, choice == true) { choice = true }
                 Version(conflict.remote, R.string.cl_server, choice == false) { choice = false }
-                Differences(conflict.local, conflict.remote)
+                Differences(conflict)
             }
         },
         confirmButton = {
@@ -318,29 +321,43 @@ private fun Version(profile: Profile, label: Int, selected: Boolean, choose: () 
     }
 }
 
-private enum class Field { ENTRY, ACCOUNT, MEMBER, CATEGORY, BUDGET, FAVORITES }
+private enum class Field(val table: String) {
+    PROFILE("profiles"), ENTRY("entries"), ACCOUNT("accounts"), MEMBER("members"),
+    CATEGORY("categories"), BUDGET("budgets"), FAVORITES("favorites")
+}
 
 private data class Difference(val field: Field, val id: String)
 
-private fun changes(a: Profile, b: Profile): List<Difference> = buildList {
+private fun changes(a: Profile, b: Profile, keys: Set<String>): List<Difference> = buildList {
+    fun include(field: Field, id: String) {
+        // Budgets and stars are keyed by category in the UI, by their own record ID on the wire.
+        val table = field.table + "_"
+        if (keys.isEmpty() || table + id in keys ||
+            ((field == Field.BUDGET || field == Field.FAVORITES) && keys.any { it.startsWith(table) })) {
+            add(Difference(field, id))
+        }
+    }
     fun <T> compare(field: Field, left: Map<String, T>, right: Map<String, T>) {
-        for (id in left.keys + right.keys) if (left[id] != right[id]) add(Difference(field, id))
+        for (id in left.keys + right.keys) if (left[id] != right[id]) include(field, id)
     }
     fun Profile.history() = entries.associate { it.id to (it to false) } + trash.associate { it.id to (it to true) }
     fun Profile.limits() = budgets.entries.associate { it.key.id to (it.value to budgetUnit(it.key)) }
+    if (a.name != b.name || a.unit != b.unit || a.deleted != b.deleted) include(Field.PROFILE, a.id)
     compare(Field.ENTRY, a.history(), b.history())
     compare(Field.ACCOUNT, a.accounts.associateBy { it.id }, b.accounts.associateBy { it.id })
     compare(Field.MEMBER, a.members.associateBy { it.id }, b.members.associateBy { it.id })
     compare(Field.CATEGORY, a.categories.associateBy { it.id }, b.categories.associateBy { it.id })
     compare(Field.BUDGET, a.limits(), b.limits())
-    if (a.favorites != b.favorites) add(Difference(Field.FAVORITES, ""))
+    if (a.favorites != b.favorites) include(Field.FAVORITES, "")
 }
 
 @Composable
-private fun Differences(local: Profile, remote: Profile) {
-    val differences = remember(local, remote) { changes(local, remote) }
+private fun Differences(conflict: Conflict) {
+    val local = conflict.local
+    val remote = conflict.remote
+    val differences = remember(conflict) { changes(local, remote, conflict.keys) }
     if (differences.isEmpty()) return
-    var page by remember(local, remote) { mutableIntStateOf(0) }
+    var page by remember(conflict) { mutableIntStateOf(0) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { page-- }, enabled = page > 0) {
             Icon(Icons.Rounded.ChevronLeft, stringResource(R.string.cl_previous))
@@ -363,6 +380,8 @@ private fun DifferenceValue(profile: Profile, diff: Difference) {
     val archived = " · " + stringResource(R.string.mg_archived)
     val absent = stringResource(R.string.cl_absent)
     when (diff.field) {
+        Field.PROFILE -> Text(profile.name.localized() + " · " + profile.unit.name +
+            if (profile.deleted) " · " + stringResource(R.string.cl_deleted) else "")
         Field.ENTRY -> {
             val active = profile.entries.find { it.id == id }
             val entry = active ?: profile.trash.find { it.id == id }

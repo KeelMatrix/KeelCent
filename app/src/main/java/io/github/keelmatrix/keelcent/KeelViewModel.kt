@@ -13,6 +13,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.keelmatrix.keelcent.data.*
 import io.github.keelmatrix.keelcent.storage.KeelDatabase
 import io.github.keelmatrix.keelcent.storage.LedgerStore
+import io.github.keelmatrix.keelcent.storage.LedgerEvent
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
@@ -27,6 +28,9 @@ internal val Context.interfacePreferences: SharedPreferences
 internal val SharedPreferences.savedLanguage: Language
     get() = Language.valueOf(getString("language", Language.SYSTEM.name)!!)
 
+internal fun Context.personalPreferences(uid: String?) =
+    if (uid == null) interfacePreferences else getSharedPreferences("interface-$uid", Context.MODE_PRIVATE)
+
 data class UiPreferences(
     val appearance: Appearance,
     val language: Language,
@@ -38,6 +42,7 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.interfacePreferences
     private val db = KeelDatabase.instance(application)
     private lateinit var repository: LedgerStore
+    private var shared: LedgerStore? = null
     val deviceProfiles = LedgerStore(db).profiles
     private var observation: Job? = null
     private var sessionUid: String? = null
@@ -46,13 +51,12 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
 
     var today by mutableStateOf(LocalDate.now())
         private set
-    var preferences by mutableStateOf(
-        UiPreferences(
-            Appearance.valueOf(prefs.getString("appearance", "SYSTEM")!!),
-            prefs.savedLanguage, prefs.getBoolean("masked", false),
-            MoneyUnit.valueOf(prefs.getString("defaultCurrency", "USD")!!)
-        )
+    private fun loadPreferences(source: SharedPreferences) = UiPreferences(
+        Appearance.valueOf(source.getString("appearance", "SYSTEM")!!),
+        source.savedLanguage, source.getBoolean("masked", false),
+        MoneyUnit.valueOf(source.getString("defaultCurrency", "USD")!!)
     )
+    var preferences by mutableStateOf(loadPreferences(prefs))
         private set
     var profiles by mutableStateOf(emptyList<Profile>())
         private set
@@ -72,6 +76,22 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
 
     private val session = CloudSession(application, db, viewModelScope, ::observe)
     val cloud get() = session.status
+    val sharing get() = session.sharing
+
+    suspend fun left(owner: String, profile: String) {
+        val uid = requireNotNull(sessionUid)
+        KeelDatabase.shared(getApplication(), uid).sync().block(uid, owner, profile)
+        manualSync()
+    }
+
+    fun history(profile: Profile, entry: Entry): Flow<List<LedgerEvent>> {
+        val uid = sessionUid
+        val source = if (profile.ownerUid == null) db else KeelDatabase.shared(getApplication(), requireNotNull(uid))
+        return source.journal().history(profile.id, entry.id).map { rows ->
+            if (uid == sessionUid && profiles.any { it.id == profile.id && it.ownerUid == profile.ownerUid }) rows
+            else emptyList()
+        }
+    }
     fun signIn(activity: Activity) = session.login(activity)
     fun signOut() = session.login(null)
     fun pauseSync(paused: Boolean) = session.pause(paused)
@@ -93,9 +113,24 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
         failed = false
         profiles = emptyList()
         selected = prefs.getString(selectionKey(), null)
-        repository = LedgerStore(db, uid)
+        val app = getApplication<Application>()
+        val personal = app.personalPreferences(uid)
+        prefs.edit { putString("activeIdentity", uid) }
+        if (uid != null && !personal.contains("appearance") && !prefs.contains("migratedInterface")) {
+            prefs.edit { putBoolean("migratedInterface", true) }
+            prefer(loadPreferences(prefs))
+        } else preferences = loadPreferences(personal)
+        val email = if (uid != null && BuildConfig.CLOUD_CONFIGURED)
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email.orEmpty() else ""
+        repository = LedgerStore(db, uid, email)
+        val memberStore = uid?.let { LedgerStore(KeelDatabase.shared(app, it), it, email) }
+        shared = memberStore
+        val visible = if (memberStore == null) repository.profiles
+            else combine(repository.profiles, memberStore.profiles) { own, joined ->
+                own + joined.filter { member -> own.none { it.id == member.id } }
+            }
         observation = viewModelScope.launch {
-            repository.profiles.catch {
+            visible.catch {
                 failed = true
                 loading = false
             }.collect {
@@ -113,7 +148,7 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
 
     fun prefer(next: UiPreferences) {
         preferences = next
-        prefs.edit {
+        getApplication<Application>().personalPreferences(sessionUid).edit {
             putString("appearance", next.appearance.name)
             putString("language", next.language.name)
             putString("defaultCurrency", next.defaultUnit.name)
@@ -145,7 +180,8 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     // Wait for the committed revision before accepting another edit from this UI.
     private fun change(change: Change, profile: Profile = active, done: () -> Unit = {}) = write {
         val owner = sessionKey
-        repository.change(profile, change)
+        val store = if (profile.ownerUid == null) repository else requireNotNull(shared)
+        store.change(profile, change)
         snapshotFlow { sessionKey != owner || failed || profiles.any { it.id == profile.id && it.revision > profile.revision } }
             .first { it }
         if (sessionKey == owner && !failed) done()

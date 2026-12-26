@@ -11,6 +11,15 @@
         android:theme="@style/Theme.KeelCent">
         <meta-data android:name="firebase_data_collection_default_enabled" android:value="false" />
         <meta-data android:name="google_analytics_deactivated" android:value="true" />
+        <provider
+            android:name=".ui.InvitationFiles"
+            android:authorities="${applicationId}.invitation-files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/invitation_paths" />
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true"

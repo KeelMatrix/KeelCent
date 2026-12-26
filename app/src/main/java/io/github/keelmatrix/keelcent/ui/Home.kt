@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -153,6 +154,7 @@ private fun Balance(
             }
         }
         Column(Modifier.padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 12.dp)) {
+            val largeText = LocalDensity.current.fontScale > 1.15f
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(if (profile.balances.size > 1) R.string.fx_balances else R.string.total_balance),
                     Modifier.widthIn(max = 146.dp), style = MaterialTheme.typography.bodyMedium, color = Color.White)
@@ -161,9 +163,12 @@ private fun Balance(
                         stringResource(if (masked) R.string.show_balance else R.string.hide_balance),
                         Modifier.size(19.dp), tint = Color.White.copy(alpha = 0.9f))
                 }
-                Spacer(Modifier.weight(1f))
-                Text(monthName(month), style = MaterialTheme.typography.labelMedium, color = Color.White)
+                if (!largeText) {
+                    Fitted(monthName(month), MaterialTheme.typography.labelMedium.copy(
+                        color = Color.White, textAlign = TextAlign.End), Modifier.weight(1f), min = 10)
+                }
             }
+            if (largeText) Text(monthName(month), style = MaterialTheme.typography.labelMedium, color = Color.White)
             val units = profile.balances.keys.sortedWith(
                 compareByDescending<MoneyUnit> { it == profile.unit }.thenBy { it.name })
             for (unit in units) {
@@ -189,7 +194,10 @@ private fun Balance(
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.22f))
             Spacer(Modifier.height(7.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val longest = if (masked) 0 else maxOf(money(summary.income, profile.unit).length,
+                money(summary.spent, profile.unit).length)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                maxItemsInEachRow = if (largeText || longest > 13) 1 else 2) {
                 listOf(Kind.INCOME, Kind.EXPENSE).forEach { kind ->
                     val income = kind == Kind.INCOME
                     val missing = if (income) summary.missingIncome else summary.missingExpenses

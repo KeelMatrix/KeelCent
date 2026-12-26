@@ -78,7 +78,7 @@ internal fun FilterControls(
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
-                value = filter.search, onValueChange = { onChange(filter.copy(search = it.take(240))) },
+                value = filter.search, onValueChange = { onChange(filter.copy(search = it.textPrefix(240))) },
                 modifier = Modifier.weight(1f), singleLine = true,
                 leadingIcon = { Icon(Icons.Rounded.Search, stringResource(R.string.history_search)) },
                 placeholder = { Text(stringResource(R.string.f7_placeholder), maxLines = 1) },

@@ -56,7 +56,7 @@ private fun Kind.memberRole() = when (this) {
 fun TransactionRow(
     profile: Profile, entry: Entry, reportUnit: MoneyUnit? = null, onClick: () -> Unit
 ) {
-    val note = entry.note.localized()
+    val note = if (LocalPrivacyMask.current) "" else entry.note.localized()
     val category = entry.category.label()
     val payer = profile.members.first { it.id == entry.memberId }.name.localized()
     val description = if (entry.kind == Kind.TRANSFER) {

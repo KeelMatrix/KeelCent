@@ -29,9 +29,15 @@ import io.github.keelmatrix.keelcent.KeelViewModel
 import io.github.keelmatrix.keelcent.R
 import io.github.keelmatrix.keelcent.cloud.CloudStatus
 import io.github.keelmatrix.keelcent.cloud.Conflict
+import io.github.keelmatrix.keelcent.cloud.Right
 import io.github.keelmatrix.keelcent.data.*
 import java.text.DateFormat
 import java.util.Date
+
+// A paused or failed sync can retain conflict snapshots after Room has withdrawn a grant.
+internal fun Conflict.visibleIn(profiles: List<Profile>): Boolean = profiles.any {
+    it.id == profileId && (it.ownerUid != null) == shared && Right.VIEW in it.rights
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -133,8 +139,10 @@ fun CloudPanel(model: KeelViewModel, compact: Boolean = false, hideEmail: Boolea
                     }
                     DeviceProfileClaim(model, email)
                     SyncActions(model, status)
-                    for (conflict in status.conflicts) key(conflict.profileId) {
-                        ConflictAction(conflict, !model.busy && !status.syncing, model)
+                    for (conflict in status.conflicts) {
+                        if (conflict.visibleIn(model.profiles)) key(conflict.profileId) {
+                            ConflictAction(conflict, !model.busy && !status.syncing, model)
+                        }
                     }
                     Spacer(Modifier.height(10.dp))
                     HorizontalDivider()
@@ -225,8 +233,15 @@ private fun Association(model: KeelViewModel, profile: Profile, status: CloudSta
         if (confirming) AlertDialog(
             onDismissRequest = { confirming = false },
             title = { Text(stringResource(R.string.cl_link_title, name)) },
-            text = { Text(stringResource(R.string.cl_link_body, name, email),
-                Modifier.verticalScroll(rememberScrollState())) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.cl_link_body, name, email))
+                    if (profile.entries.size + profile.trash.size >= 7_500) {
+                        Text(stringResource(R.string.cl_large_upload), Modifier.padding(top = 8.dp),
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = { confirming = false; model.link(profile) },
                     enabled = !model.busy && !status.syncing) { Text(stringResource(R.string.cl_confirm_upload)) }
@@ -268,6 +283,10 @@ private fun ConflictAction(conflict: Conflict, enabled: Boolean, model: KeelView
     var choice by remember(conflict.local, conflict.remote) { mutableStateOf<Boolean?>(null) }
     OutlinedButton(onClick = { reviewing = true }, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.cl_review, conflict.local.name.localized()))
+    }
+    if (reviewing && LocalPrivacyMask.current) {
+        RevealAmounts(model) { reviewing = false }
+        return
     }
     if (reviewing) AlertDialog(
         onDismissRequest = { reviewing = false },

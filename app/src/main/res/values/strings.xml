@@ -19,8 +19,9 @@
     <string name="salary">Salary</string>
     <string name="other_income">Other income</string>
     <string name="total_balance">Total balance</string>
-    <string name="show_balance">Show balance</string>
-    <string name="hide_balance">Hide balance</string>
+    <string name="show_balance">Show amounts</string>
+    <string name="hide_balance">Hide amounts</string>
+    <string name="reveal_details">To open these details, show amounts throughout the app. You can hide them again on Home.</string>
     <string name="spent_of">%1$s of %2$s spent</string>
     <string name="recent">Recent transactions</string>
     <string name="all_entries">View all</string>
@@ -58,4 +59,7 @@
     <string name="currency_usd">US dollar</string>
     <string name="currency_kzt">Kazakhstani tenge</string>
     <string name="fx_includes_estimates">≈ Totals include estimates based on reference rates.</string>
+    <string name="third_party">Third-party licences</string>
+    <string name="notices_failed">Could not read the bundled notices.</string>
+    <string name="cl_large_upload">This upload can take several days on the free plan and use the shared daily quota. Keep the original on this device until sync completes.</string>
 </resources>

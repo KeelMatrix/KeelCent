@@ -19,8 +19,9 @@
     <string name="salary">Зарплата</string>
     <string name="other_income">Прочие доходы</string>
     <string name="total_balance">Общий баланс</string>
-    <string name="show_balance">Показать баланс</string>
-    <string name="hide_balance">Скрыть баланс</string>
+    <string name="show_balance">Показать суммы</string>
+    <string name="hide_balance">Скрыть суммы</string>
+    <string name="reveal_details">Чтобы открыть подробности, покажите суммы во всём приложении. Их можно снова скрыть на главном экране.</string>
     <string name="spent_of">Потрачено %1$s из %2$s</string>
     <string name="recent">Последние операции</string>
     <string name="all_entries">Все</string>
@@ -58,4 +59,7 @@
     <string name="currency_usd">Доллар США</string>
     <string name="currency_kzt">Казахстанский тенге</string>
     <string name="fx_includes_estimates">≈ Итоги включают оценочные суммы по справочным курсам.</string>
+    <string name="third_party">Лицензии сторонних компонентов</string>
+    <string name="notices_failed">Не удалось открыть файл лицензий.</string>
+    <string name="cl_large_upload">На бесплатном тарифе загрузка может занять несколько дней и исчерпать общую суточную квоту. Сохраните оригинал на этом устройстве до завершения синхронизации.</string>
 </resources>

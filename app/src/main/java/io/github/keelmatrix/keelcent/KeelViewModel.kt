@@ -39,6 +39,18 @@ data class UiPreferences(
     val defaultUnit: MoneyUnit
 )
 
+internal enum class WriteObservation { WAITING, VISIBLE, ACCESS_LOST }
+
+// The observer may skip intermediate revisions, including the last revision before revocation.
+internal fun Profile.observeWrite(profiles: List<Profile>): WriteObservation {
+    val updated = profiles.firstOrNull { it.id == id && it.viewerKey == viewerKey && it.ownerUid == ownerUid }
+    return when {
+        updated == null || Right.VIEW !in updated.rights -> WriteObservation.ACCESS_LOST
+        updated.revision > revision -> WriteObservation.VISIBLE
+        else -> WriteObservation.WAITING
+    }
+}
+
 class KeelViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.interfacePreferences
     private val db = KeelDatabase.instance(application)
@@ -147,6 +159,7 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
         occurrenceJob?.cancel()
         sessionUid = uid
         sessionKey++
+        error = false
         loading = true
         failed = false
         profiles = emptyList()
@@ -225,13 +238,14 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     private fun write(block: suspend () -> Unit) {
         if (busy) return
         busy = true
+        val owner = sessionKey
         viewModelScope.launch {
             try {
                 block()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                error = true
+                if (owner == sessionKey) error = true
             } finally {
                 busy = false
             }
@@ -243,9 +257,10 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
         val owner = sessionKey
         val store = if (profile.ownerUid == null) repository else requireNotNull(shared)
         store.change(profile, change)
-        snapshotFlow { sessionKey != owner || failed || profiles.any { it.id == profile.id && it.revision > profile.revision } }
-            .first { it }
-        if (sessionKey == owner && !failed) done()
+        val observed = snapshotFlow {
+            if (sessionKey != owner || failed) WriteObservation.ACCESS_LOST else profile.observeWrite(profiles)
+        }.first { it != WriteObservation.WAITING }
+        if (sessionKey == owner && !failed && observed == WriteObservation.VISIBLE) done()
     }
 
     fun create(name: String, unit: MoneyUnit, account: String, opening: Long, accountUnit: MoneyUnit) = write {

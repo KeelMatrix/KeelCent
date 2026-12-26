@@ -268,7 +268,7 @@ private fun RestorePreview(files: DataFiles) {
         snapshot.schedules.size, snapshot.skips.size))
     ManagementHint(stringResource(R.string.files_history, deleted, backup.events.size))
     if (files.known) Text(stringResource(R.string.files_known), color = MaterialTheme.colorScheme.error)
-    OutlinedTextField(files.name, { files.name = it.take(36) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+    OutlinedTextField(files.name, { files.name = it.textPrefix(36) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
         label = { Text(stringResource(R.string.files_name)) })
     ManagementHint(stringResource(R.string.files_confirm_body))
     var confirm by remember { mutableStateOf(false) }

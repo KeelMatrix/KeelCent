@@ -2,6 +2,8 @@ package io.github.keelmatrix.keelcent.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -90,10 +92,39 @@ fun Settings(
             Setting(Panel.LANGUAGE, Icons.Rounded.Translate, stringResource(preferences.language.title), open)
         }
         Caption(R.string.mg_offline, R.string.mg_offline_hint)
+        var notices by rememberSaveable { mutableStateOf(false) }
+        TextButton(onClick = { notices = true }) { Text(stringResource(R.string.third_party)) }
+        if (notices) DependencyNotices { notices = false }
 
         Text(stringResource(R.string.app_name) + "  ·  " + BuildConfig.VERSION_NAME, style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
     }
+}
+
+@Composable
+private fun DependencyNotices(close: () -> Unit) {
+    val assets = androidx.compose.ui.platform.LocalContext.current.assets
+    val pages by produceState<List<String>?>(null, assets) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                assets.open("THIRD_PARTY_NOTICES.txt").bufferedReader().useLines { lines ->
+                    lines.chunked(24).map { it.joinToString("\n") }.toList()
+                }
+            } catch (_: java.io.IOException) {
+                emptyList()
+            }
+        }
+    }
+    AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.third_party)) },
+        text = {
+            val text = pages
+            if (text == null) LinearProgressIndicator()
+            else if (text.isEmpty()) Text(stringResource(R.string.notices_failed))
+            else androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                items(text.size) { Text(text[it], style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.files_done)) } })
 }
 
 @Composable
@@ -119,10 +150,10 @@ private fun Setting(panel: Panel, icon: ImageVector, value: String, onClick: (Pa
         verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
-        Text(stringResource(panel.title), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        if (value.isNotEmpty()) {
-            Text(value, Modifier.widthIn(max = 126.dp).padding(start = 5.dp), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(panel.title), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            if (value.isNotEmpty()) Text(value, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.outline)
     }
@@ -198,7 +229,8 @@ internal fun ManagementAction(label: Int, icon: ImageVector, enabled: Boolean = 
 
 @Composable
 internal fun ManagementOption(text: String, selected: Boolean, subtitle: String? = null, click: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = click).padding(vertical = 8.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        .selectable(selected, role = Role.RadioButton, onClick = click).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(text, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)

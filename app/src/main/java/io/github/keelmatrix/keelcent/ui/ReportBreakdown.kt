@@ -151,7 +151,7 @@ internal fun Spending(profile: Profile, report: Analytics, previous: Analytics?,
                 if (ring) MagnitudeBar(amount.known.toFloat() / peak, color)
             }
             if (old != null) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { onDrill(old.filter) },
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onDrill(old.filter) },
                     verticalAlignment = Alignment.CenterVertically) {
                     ReportCaption(stringResource(R.string.dash_was, old.reportAmount(rank.unit)), Modifier.weight(1f))
                     Text(amount.changeLabel(old, rank.unit), Modifier.weight(1.2f), textAlign = TextAlign.End,

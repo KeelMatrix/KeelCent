@@ -42,6 +42,28 @@ enum class Page(val title: Int, val icon: ImageVector) {
 
 enum class Panel { PROFILES, ACCOUNTS, PAYERS, CATEGORIES, BUDGETS, RECURRING, CURRENCY, TRASH, LANGUAGE, APPEARANCE }
 
+// Never compose an amount-bearing editor, change history or conflict diff behind the prompt.
+// These screens require explicit disclosure. A fresh expense can still be entered while masked.
+internal fun Panel.showsFinancialDetails() = when (this) {
+    Panel.ACCOUNTS, Panel.BUDGETS, Panel.RECURRING, Panel.TRASH -> true
+    Panel.PROFILES, Panel.PAYERS, Panel.CATEGORIES, Panel.CURRENCY, Panel.LANGUAGE, Panel.APPEARANCE -> false
+}
+
+@Composable
+internal fun RevealAmounts(model: KeelViewModel, dismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(stringResource(R.string.files_masked)) },
+        text = { Text(stringResource(R.string.reveal_details)) },
+        confirmButton = {
+            TextButton(onClick = { model.prefer(model.preferences.copy(masked = false)) }) {
+                Text(stringResource(R.string.dash_reveal))
+            }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } }
+    )
+}
+
 @Composable
 fun KeelApp(model: KeelViewModel) {
     val current = model.current
@@ -131,6 +153,9 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
     }
 
     BackHandler(adding || panel != null || drill != null || tab != Page.HOME || entryId != null) { back() }
+    val masked = LocalPrivacyMask.current
+    val visiblePanel = panel?.takeUnless { masked && it.showsFinancialDetails() }
+    if (panel != visiblePanel) RevealAmounts(model) { panel = null }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(
@@ -167,9 +192,9 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                         drill != null -> History(profile, today, drill!!, { entryId = it.id }, ::back,
                             displayUnit = if (tab == Page.REPORTS) chartUnit else null,
                             onExport = { model.openFiles(it) }) { drill = it }
-                        panel == Panel.TRASH -> Trash(model, profile, { model.trash(it, false) }, ::back)
-                        panel == Panel.RECURRING -> Recurring(model, profile, ::back)
-                        panel == Panel.BUDGETS -> Budgets(profile, today, model::setBudget, {
+                        visiblePanel == Panel.TRASH -> Trash(model, profile, { model.trash(it, false) }, ::back)
+                        visiblePanel == Panel.RECURRING -> Recurring(model, profile, ::back)
+                        visiblePanel == Panel.BUDGETS -> Budgets(profile, today, model::setBudget, {
                             drill = it
                         }, ::back, onPlan = { model.change(Change.Plan(it), profile) })
                         else -> state.SaveableStateProvider("${tab.name}-${profile.id}") {
@@ -205,7 +230,7 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                         }
                     }
                     if (!adding && drill == null) {
-                        panel?.takeUnless { it == Panel.BUDGETS || it == Panel.TRASH || it == Panel.RECURRING }?.let { current ->
+                        visiblePanel?.takeUnless { it == Panel.BUDGETS || it == Panel.TRASH || it == Panel.RECURRING }?.let { current ->
                             Manage(current, model, close = { panel = null }, onProfile = {
                                 model.select(it)
                                 navigate(Page.HOME)
@@ -213,7 +238,12 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                         }
                     }
                     entryId?.let { id ->
-                        profile.entries.find { it.id == id }?.let { entry ->
+                        val entry = profile.entries.find { it.id == id }
+                        if (entry == null) {
+                            LaunchedEffect(id) { entryId = null }
+                        } else if (masked) {
+                            RevealAmounts(model) { entryId = null }
+                        } else {
                             EntryDetails(model, profile, entry, { startEntry(entry) }, { startEntry(entry, true) }, {
                                 model.trash(entry, true)
                                 entryId = null
@@ -231,7 +261,8 @@ internal fun BottomTabs(current: Page, onTab: (Page) -> Unit, onAdd: (() -> Unit
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().heightIn(min = 74.dp).padding(horizontal = 4.dp),
+            val iconsOnly = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
+            Row(Modifier.fillMaxWidth().navigationBarsPadding().heightIn(min = if (iconsOnly) 64.dp else 74.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Page.entries.forEach { page ->
                     if (page == Page.REPORTS && onAdd != null) {
@@ -249,16 +280,20 @@ internal fun BottomTabs(current: Page, onTab: (Page) -> Unit, onAdd: (() -> Unit
                     val tint = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                         .selectable(selected, onClick = { onTab(page) }, role = Role.Tab)
-                        .padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        .padding(horizontal = 2.dp, vertical = if (iconsOnly) 10.dp else 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(50.dp, 30.dp).background(
                             if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, CircleShape),
                             contentAlignment = Alignment.Center) {
-                            Icon(page.icon, null, Modifier.size(23.dp), tint = tint)
+                            Icon(page.icon, if (iconsOnly) stringResource(page.title) else null,
+                                Modifier.size(23.dp), tint = tint)
                         }
-                        Spacer(Modifier.height(3.dp))
-                        Fitted(stringResource(page.title), MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 12.sp, color = tint, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        ), min = 9)
+                        if (!iconsOnly) {
+                            Spacer(Modifier.height(3.dp))
+                            Fitted(stringResource(page.title), MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp, color = tint, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ), min = 9)
+                        }
                     }
                 }
             }

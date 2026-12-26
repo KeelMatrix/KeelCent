@@ -209,7 +209,7 @@ internal fun SavedFilters(profile: Profile, active: HistoryFilter, dismiss: () -
                 ManagementHint(stringResource(R.string.f7_save_hint))
             } else {
                 val duplicate = saved.any { it.name.equals(name.trim(), ignoreCase = true) }
-                OutlinedTextField(name, { name = it.take(48) }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                OutlinedTextField(name, { name = it.textPrefix(48) }, Modifier.fillMaxWidth().padding(top = 8.dp),
                     label = { Text(stringResource(R.string.f7_name)) }, singleLine = true, isError = duplicate,
                     visualTransformation = protectedFilterInput())
                 if (duplicate) Text(stringResource(R.string.f7_exists), color = MaterialTheme.colorScheme.error)

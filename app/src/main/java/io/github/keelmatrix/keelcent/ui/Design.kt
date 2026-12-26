@@ -165,6 +165,8 @@ fun MemberAvatar(member: Member, size: Dp = 32.dp) {
     }
 }
 
+
+
 internal fun formatMoney(amount: Long, unit: MoneyUnit, locale: Locale): String {
     val number = NumberFormat.getNumberInstance(locale).apply {
         val hideFraction = unit == MoneyUnit.KZT && amount % 100 == 0L

@@ -140,7 +140,8 @@ private fun ScheduleItem(
             dates.isEmpty() -> stringResource(R.string.rec_ended)
             else -> stringResource(R.string.rec_next, displayDate(dates.first()))
         }
-        Text("$cadence · $status", Modifier.fillMaxWidth().clickable(onClick = toggle).padding(vertical = 6.dp),
+        Text("$cadence · $status", Modifier.fillMaxWidth().clickable(onClick = toggle).heightIn(min = 48.dp)
+            .padding(vertical = 12.dp),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (expanded) {
             Hint(stringResource(R.string.rec_start, displayDate(template.date)) + " · " + scheduleTime(template))
@@ -189,27 +190,26 @@ private fun ScheduleItem(
     }
 }
 
-// Save the draft between the amount and schedule steps without storing financial data in preferences.
+// A draft can reference a historical scale that differs from today's currency registry.
+internal fun Entry.scheduleDraft() = listOf(
+    kind.name, amount.toString(), category.id, accountId, memberId, date.toString(), note.en,
+    time.toString(), zone, unit.name, unit.scale.toString(), Quote.encode(quotes.filterValues { !it.estimated })
+)
+
+internal fun Profile.restoreScheduleDraft(fields: List<String>): Entry? {
+    if (fields.size != 12) return null
+    val category = categories.find { it.id == fields[2] } ?: return null
+    if (accounts.none { it.id == fields[3] } || members.none { it.id == fields[4] }) return null
+    return Entry(
+        "", Kind.valueOf(fields[0]), fields[1].toLong(), category, fields[3], null, fields[4],
+        LocalDate.parse(fields[5]), LocalName(fields[6]), LocalTime.parse(fields[7]), fields[8],
+        unit = MoneyUnit.valueOf(fields[9], fields[10].toIntOrNull() ?: return null), quotes = Quote.decode(fields[11])
+    )
+}
+
 private fun draftSaver(profile: Profile) = listSaver<Entry?, String>(
-    save = { draft ->
-        if (draft == null) emptyList()
-        else listOf(draft.kind.name, draft.amount.toString(), draft.category.id, draft.accountId, draft.memberId,
-            draft.date.toString(), draft.note.en, draft.time.toString(), draft.zone, draft.unit.name) +
-            draft.quotes.filterValues { !it.estimated }.map { (unit, q) ->
-                listOf(unit.name, q.amount.toString(), q.rate.orEmpty()).joinToString(":")
-            }
-    },
-    restore = { fields ->
-        val category = profile.categories.find { it.id == fields.getOrNull(2) }
-        if (category == null) null else Entry(
-            "", Kind.valueOf(fields[0]), fields[1].toLong(), category, fields[3], null, fields[4],
-            LocalDate.parse(fields[5]), LocalName(fields[6]), LocalTime.parse(fields[7]), fields[8],
-            unit = MoneyUnit.valueOf(fields[9]), quotes = fields.drop(10).associate {
-                val (code, amount, rate) = it.split(':')
-                MoneyUnit.valueOf(code) to Quote(amount.toLong(), rate.ifEmpty { null })
-            }
-        )
-    }
+    save = { it?.scheduleDraft().orEmpty() },
+    restore = profile::restoreScheduleDraft
 )
 
 @OptIn(ExperimentalLayoutApi::class)

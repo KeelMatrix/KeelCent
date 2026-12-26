@@ -151,7 +151,7 @@ internal class DataFiles(
             val taken = names().mapTo(hashSetOf()) { it.lowercase() }
             name = generateSequence(1) { it + 1 }.map {
                 val suffix = if (it == 1) "" else " ($it)"
-                base.take(36 - suffix.length).trimEnd() + suffix
+                base.textPrefix(36 - suffix.length).trimEnd() + suffix
             }.first { it.lowercase() !in taken }
             archive = validated
             page = FilePage.PREVIEW

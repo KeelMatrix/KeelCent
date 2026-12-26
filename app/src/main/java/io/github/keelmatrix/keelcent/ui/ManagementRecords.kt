@@ -103,6 +103,7 @@ internal fun DeletedProfiles(model: KeelViewModel) {
 
 @Composable
 internal fun accountSummary(profile: Profile, account: Account): String {
+    if (LocalPrivacyMask.current) return "••••"
     val value = (if (profile.estimated(account.id)) "≈ " else "") + money(profile.accountBalance(account.id), account.unit)
     return if (profile.pending(account.id) == 0) value
         else stringResource(R.string.fx_partial, value)

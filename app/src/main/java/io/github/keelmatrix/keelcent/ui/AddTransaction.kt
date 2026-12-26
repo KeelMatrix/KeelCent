@@ -118,7 +118,8 @@ fun AddTransaction(
     val options = categories.filter { it.kind == kind }
     val starred = favorites.filter { it in options }
     val recent = remember(profile.entries, options) {
-        profile.entries.map { it.category }.filter { it in options }.distinct().take(4)
+        if (options.isEmpty()) emptyList() else profile.entries.asSequence()
+            .map { it.category }.filter { it in options }.distinct().take(4).toList()
     }
     var chosen by rememberSaveable(kind) {
         mutableStateOf(initial?.takeIf { it.kind == kind }?.category?.id
@@ -663,7 +664,7 @@ private fun NoteDialog(note: String, dismiss: () -> Unit, update: (String) -> Un
     val done = { update(draft.trim()); dismiss() }
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.add_note)) },
         text = {
-            OutlinedTextField(value = draft, onValueChange = { draft = it.take(500) },
+            OutlinedTextField(value = draft, onValueChange = { draft = it.textPrefix(500) },
                 modifier = Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
                 placeholder = { Text(stringResource(R.string.add_optional)) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

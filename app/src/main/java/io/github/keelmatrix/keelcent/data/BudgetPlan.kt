@@ -199,10 +199,14 @@ private class Carry {
     }
 }
 
-fun Profile.budgetResults(date: LocalDate, today: LocalDate = date): List<BudgetResult> {
-    val expenses = entries.filter { it.kind == Kind.EXPENSE }
+fun Profile.budgetResults(
+    date: LocalDate, today: LocalDate = date, seriesId: String? = null
+): List<BudgetResult> {
+    if (deleted || io.github.keelmatrix.keelcent.cloud.Right.VIEW !in rights) return emptyList()
+    val expenses = HistoryFilter(kind = Kind.EXPENSE).entries(this)
     val scopes = categories.associateBy { it.id }
     return series().values.mapNotNull { history ->
+        if (seriesId != null && history.first().seriesId != seriesId) return@mapNotNull null
         val versions = history.filter { it.start <= date }.associateBy { it.start }.values.toList()
         val plan = versions.lastOrNull()?.takeIf { it.contains(date) } ?: return@mapNotNull null
         val index = plan.index(date)
@@ -217,14 +221,15 @@ fun Profile.budgetResults(date: LocalDate, today: LocalDate = date): List<Budget
             carry.accrue(versions[i], versions.getOrNull(i + 1)?.start ?: first, relevant)
         }
         val current = relevant.filter { it.date in first..last }
-        val missing = current.count { it.amountIn(plan.unit) == null }
+        val spending = current.flow(plan.unit).expenses
+        val missing = spending.missing
         val elapsed = if (today >= first && missing == 0) {
             val days = ChronoUnit.DAYS.between(first, minOf(today, last)) + 1
             val spent = current.filter { it.date <= today }.total(Kind.EXPENSE, plan.unit)
             BigDecimal.valueOf(spent).divide(BigDecimal.valueOf(days), 0, RoundingMode.HALF_EVEN).longValueExact()
         } else null
         BudgetResult(
-            plan, plan.categoryId?.let(scopes::getValue), first, last, current.total(Kind.EXPENSE, plan.unit),
+            plan, plan.categoryId?.let(scopes::getValue), first, last, spending.known,
             missing, carry.estimates + current.count { it.quotes[plan.unit]?.estimated == true },
             carry.missing, versions[oldest].start, carry.amount.takeIf { carry.missing == 0 }, elapsed,
             if (today in first..last) ChronoUnit.DAYS.between(today, last) + 1 else 0

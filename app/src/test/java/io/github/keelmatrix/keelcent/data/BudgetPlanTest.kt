@@ -42,6 +42,37 @@ class BudgetPlanTest {
         assertEquals(LocalDate.of(2024, 12, 31), rows.getValue(BudgetPeriod.YEARLY).through)
     }
 
+    @Test fun budgetReportPaginatesOverlappingVersionsWithoutSummingLimits() {
+        val monthly = plan(carry = true)
+        val reduced = monthly.replace(feb, 600, usd, true, true)
+        val closed = reduced.replace(mar, 0, usd, false, false)
+        val p = ledger.savePlan(monthly).savePlan(reduced).savePlan(closed)
+            .savePlan(plan("food-plan", food)).savePlan(plan("bread-plan", bread))
+            .spend(jan, 120).spend(feb, 300, bread)
+        val span = DateSpan(jan.plusDays(1), mar.plusDays(10))
+        val windows = p.budgetWindows(span)
+        assertEquals(3, windows.size)
+        val all = windows.single { it.categoryId == null }
+        assertEquals(feb.plusDays(28), all.last)
+        assertNull(all.after(all.last))
+        val latest = p.budgetResults(all.last, mar, all.seriesId).single()
+        assertEquals(880L.toBigInteger(), latest.carry)
+        val prior = p.budgetResults(checkNotNull(all.before(latest.from)), mar, all.seriesId).single()
+        assertEquals(1000L, prior.plan.amount)
+        assertEquals(feb, all.after(prior.through))
+        assertNull(all.before(prior.from))
+        assertEquals(300L, p.analytics(span).flow.expenses.known)
+        for (window in windows) {
+            val row = p.budgetResults(feb, mar, window.seriesId).single()
+            assertEquals(300L, row.spent)
+            assertEquals(row.spent, row.breakdown().entries(p).flow(usd).expenses.known)
+        }
+        assertTrue(p.budgetWindows(DateSpan(mar, mar)).none { it.categoryId == null })
+        val revoked = p.copy(rights = emptySet())
+        assertTrue(revoked.budgetWindows(span).isEmpty())
+        assertTrue(revoked.budgetResults(feb).isEmpty())
+    }
+
     @Test fun customPeriodIsInclusiveAndDoesNotBleedIntoAdjacentWindows() {
         val start = feb.plusDays(27)
         val custom = plan(period = BudgetPeriod.CUSTOM, start = start, end = mar, repeat = false)

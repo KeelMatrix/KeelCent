@@ -165,13 +165,17 @@ fun AddTransaction(
         val tiny = !split && maxHeight < 480.dp
         val compact = maxHeight < 760.dp
         // Reserve space for both detail rows before expanding the keypad.
-        val reserve = if (compact) 502.dp else 546.dp
+        val reserve = when {
+            targets.isNotEmpty() && !transfer -> 570.dp
+            compact -> 502.dp
+            else -> 546.dp
+        }
         val keyHeight = ((maxHeight - reserve) / 4).coerceIn(48.dp, 58.dp)
         val form: @Composable (Modifier) -> Unit = { modifier ->
             val content = if (tiny) modifier else modifier.verticalScroll(rememberScrollState())
             Column(content.padding(horizontal = 20.dp)) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = if (compact) 54.dp else 66.dp),
+                    Modifier.fillMaxWidth().heightIn(min = if (compact) 52.dp else 66.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -378,7 +382,7 @@ private fun EntryAmount(raw: String, unit: MoneyUnit, compact: Boolean, choose: 
             raw.substringAfter('.') else whole
     }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (compact) 66.dp else 90.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (compact) 60.dp else 90.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {

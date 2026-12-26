@@ -14,5 +14,5 @@
     <string name="fx_known_spend">Учтённые расходы</string>
     <string name="fx_balances">Балансы</string>
     <string name="fx_partial_balance">Неполный баланс. Без пересчёта — %1$d.</string>
-    <string name="fx_pending_count">Неполный итог · без пересчёта %1$d</string>
+    <string name="fx_pending_count">Без пересчёта · %1$d</string>
 </resources>

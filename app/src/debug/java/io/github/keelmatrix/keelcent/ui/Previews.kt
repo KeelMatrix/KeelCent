@@ -143,3 +143,31 @@ fun AddSingle() = IndigoTheme(false) {
 fun EditExpense() = Phone(null, false) {
     AddTransaction(it, day, it.favorites, {}, initial = it.entries.first()) {}
 }
+
+private fun Profile.travel(): Profile {
+    val wallet = Account("yen", LocalName("JPY"), 12500, unit = MoneyUnit.JPY)
+    val original = entries.first { it.kind == Kind.EXPENSE }
+    val foreign = original.copy(id = "", amount = 1255, unit = MoneyUnit.EUR, accountId = wallet.id,
+        revision = 0, note = LocalName("Café"))
+    return Finance.save(copy(accounts = accounts + wallet), foreign)
+}
+
+@Preview(widthDp = 360, heightDp = 740, locale = "ru")
+@Composable
+fun ForeignExpense() = Phone(null, true) {
+    val profile = remember(it) { it.travel() }
+    AddTransaction(profile, day, profile.favorites, {},
+        initial = profile.entries.first { row -> row.unit == MoneyUnit.EUR }) {}
+}
+
+@Preview(widthDp = 360, heightDp = 740, locale = "en")
+@Composable
+fun MultiHome() = Phone(Page.HOME, false) {
+    Home(remember(it) { it.travel() }, day, false, {}, {}, {}, {}, {})
+}
+
+@Preview(widthDp = 360, heightDp = 740, locale = "ru")
+@Composable
+fun MultiReport() = Phone(Page.REPORTS, true) {
+    Reports(remember(it) { it.travel() }, day) {}
+}

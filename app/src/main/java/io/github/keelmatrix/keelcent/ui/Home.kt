@@ -214,11 +214,13 @@ private fun Balance(
                 val missing = profile.pending(unit)
                 Row(Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.accounts),
                     onClick = accounts).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (units.size > 1 || unit != profile.unit) {
+                    val showCode = units.size > 1 || unit != profile.unit
+                    if (showCode) {
                         Text(unit.name, Modifier.padding(end = 12.dp),
                             color = Color.White, style = MaterialTheme.typography.labelLarge)
                     }
-                    Fitted(if (masked) "••••••" else money(profile.balances.getValue(unit), unit),
+                    val display = if (masked) "••••••" else money(profile.balances.getValue(unit), unit)
+                    Fitted(if (showCode) display.removeSuffix(" " + unit.name) else display,
                         MaterialTheme.typography.headlineLarge.copy(
                             fontSize = if (units.size > 1) 27.sp else 37.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = (-1).sp, color = Color.White),

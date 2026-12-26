@@ -31,6 +31,8 @@ import io.github.keelmatrix.keelcent.KeelViewModel
 import io.github.keelmatrix.keelcent.cloud.Right
 import kotlinx.coroutines.launch
 
+internal val LocalPrivacyMask = compositionLocalOf { false }
+
 enum class Page(val title: Int, val icon: ImageVector) {
     HOME(R.string.home, Icons.Rounded.Home),
     HISTORY(R.string.history, Icons.AutoMirrored.Rounded.ReceiptLong),
@@ -62,7 +64,11 @@ fun KeelApp(model: KeelViewModel) {
                 }
             }
         }
-    } else key(current.id, current.rights) { Workspace(model, current) }
+    } else key(current.viewerKey, current.id, current.rights) {
+        CompositionLocalProvider(
+            LocalPrivacyMask provides model.preferences.masked, LocalReportingDay provides model.today
+        ) { Workspace(model, current) }
+    }
 }
 
 @Composable
@@ -72,6 +78,17 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var drill by rememberSaveable { mutableStateOf<HistoryFilter?>(null) }
+    var sharedQuery by rememberSaveable { mutableStateOf<ReportQuery?>(null) }
+    var chartUnit by rememberSaveable(profile.unit) { mutableStateOf(profile.unit) }
+    val active = sharedQuery
+    val historyQuery = remember(active, today, profile) {
+        when {
+            active == null -> HistoryFilter()
+            active.preset == PeriodPreset.ALL -> active.filter.withoutDates()
+            active.preset == PeriodPreset.CUSTOM -> active.filter
+            else -> active.span(profile, today).applyTo(active.filter)
+        }
+    }
     var entryId by rememberSaveable { mutableStateOf<String?>(null) }
     var initialId by rememberSaveable { mutableStateOf<String?>(null) }
     var duplicate by rememberSaveable { mutableStateOf(false) }
@@ -87,6 +104,7 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
     }
 
     fun navigate(page: Page) {
+        if (page == Page.REPORTS && sharedQuery == null) sharedQuery = ReportQuery()
         tab = page
         panel = null
         drill = null
@@ -138,7 +156,8 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                                 }
                             }
                         }
-                        drill != null -> History(profile, today, drill!!, { entryId = it.id }, ::back)
+                        drill != null -> History(profile, today, drill!!, { entryId = it.id }, ::back,
+                            displayUnit = if (tab == Page.REPORTS) chartUnit else null) { drill = it }
                         panel == Panel.TRASH -> Trash(model, profile, { model.trash(it, false) }, ::back)
                         panel == Panel.RECURRING -> Recurring(model, profile, ::back)
                         panel == Panel.BUDGETS -> Budgets(profile, today, model::setBudget, {
@@ -151,6 +170,7 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                                     onMask = { model.prefer(model.preferences.copy(masked = !model.preferences.masked)) },
                                     onPanel = { panel = it }, onEntry = { entryId = it.id },
                                     onHistory = {
+                                        sharedQuery = null
                                         state.removeState("HISTORY-${profile.id}")
                                         navigate(Page.HISTORY)
                                     },
@@ -158,8 +178,15 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                                     onRecurring = { panel = Panel.RECURRING },
                                     cloudAction = { CloudPanel(model, compact = true) }
                                 )
-                                Page.HISTORY -> History(profile, today, HistoryFilter(), { entryId = it.id }, null)
-                                Page.REPORTS -> Reports(profile, today) { drill = it }
+                                Page.HISTORY -> History(profile, today, historyQuery, { entryId = it.id }, null) {
+                                    val base = (sharedQuery ?: ReportQuery(preset = PeriodPreset.ALL))
+                                    sharedQuery = base.copy(filter = historyQuery).edited(it)
+                                }
+                                Page.REPORTS -> Reports(profile, today, sharedQuery, { sharedQuery = it },
+                                    model.preferences.masked,
+                                    unmask = { model.prefer(model.preferences.copy(masked = false)) },
+                                    unit = chartUnit, setUnit = { chartUnit = it },
+                                    onBudgets = { panel = Panel.BUDGETS }) { drill = it }
                                 Page.SETTINGS -> Settings(profile, model.preferences,
                                     cloud = { CloudPanel(model) }, rates = { ExchangeRates(model) }) { panel = it }
                             }

@@ -44,5 +44,5 @@
     <string name="bp_effective">Changes apply from %1$s. Earlier periods retain their limits.</string>
     <string name="bp_stop">Stop budget</string>
     <string name="bp_stop_body">Stop this limit from %1$s? Previous limits stay in history.</string>
-    <string name="bp_as_of">Budgets on %1$s</string>
+
 </resources>

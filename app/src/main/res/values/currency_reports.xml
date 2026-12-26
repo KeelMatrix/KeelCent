@@ -1,16 +1,10 @@
 <resources>
-    <string name="fx_currency">Currency</string>
-    <string name="fx_all_originals">All original currencies</string>
     <string name="fx_valued_in">Valued in %1$s</string>
     <string name="fx_missing_in">Missing %1$s value</string>
-    <string name="fx_remove_conversion">Remove conversion filter</string>
     <string name="fx_budget_unit">Limit currency</string>
     <string name="fx_chart_currency">Chart currency</string>
-    <string name="fx_no_priced">No expenses with a known value in this currency.</string>
-    <string name="fx_no_comparison">Comparison unavailable until both months have complete conversions.</string>
     <string name="fx_originals">Original amounts</string>
     <string name="fx_missing_amounts">Partial total in %1$s. Missing conversions — %2$d.</string>
-    <string name="fx_known_spend">Known spending</string>
     <string name="fx_balances">Balances</string>
     <string name="fx_partial_balance">Partial balance. Missing conversions — %1$d.</string>
     <string name="fx_pending_count">Partial · Missing %1$d</string>

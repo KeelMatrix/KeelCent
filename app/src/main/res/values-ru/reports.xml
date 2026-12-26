@@ -1,15 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="report_title">Отчёты</string>
+
     <string name="report_categories">По категориям</string>
-    <string name="report_members">По участникам</string>
     <string name="report_spending">Всего потрачено</string>
     <string name="report_open">Операции</string>
-    <string name="report_empty">В этом месяце расходов нет</string>
-    <string name="report_more">На %1$s больше, чем месяцем ранее</string>
-    <string name="report_less">На %1$s меньше, чем месяцем ранее</string>
-    <string name="report_same">Столько же, сколько месяцем ранее</string>
-    <string name="report_no_baseline">Месяцем ранее расходов не было</string>
     <string name="report_comparison">Доходы и расходы</string>
     <string name="report_focus">Показать %1$s</string>
     <string name="report_reset">Показать все расходы</string>

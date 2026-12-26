@@ -11,9 +11,5 @@
     <string name="history_yesterday">Вчера</string>
     <string name="history_period">Период</string>
     <string name="history_all_periods">За всё время</string>
-    <string name="history_member">Участник</string>
-    <string name="history_all_members">Все участники</string>
     <string name="history_category">Категория</string>
-    <string name="history_all_categories">Все категории</string>
-    <string name="history_remove_kind">Убрать фильтр по типу операции</string>
 </resources>

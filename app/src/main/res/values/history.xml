@@ -11,9 +11,5 @@
     <string name="history_yesterday">Yesterday</string>
     <string name="history_period">Period</string>
     <string name="history_all_periods">All time</string>
-    <string name="history_member">Member</string>
-    <string name="history_all_members">All members</string>
     <string name="history_category">Category</string>
-    <string name="history_all_categories">All categories</string>
-    <string name="history_remove_kind">Remove transaction type filter</string>
 </resources>

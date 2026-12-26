@@ -78,7 +78,7 @@ fun Home(
                         Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    budgets.take(3).forEachIndexed { index, row ->
+                    if (!masked) budgets.take(3).forEachIndexed { index, row ->
                         if (index != 0) HorizontalDivider()
                         BudgetLine(profile, row, onFilter)
                     }
@@ -99,7 +99,7 @@ fun Home(
                             Text(item.category.transactionLabel(profile), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             ManagementHint(displayDate(item.date) + " · " + item.time.toString().take(5))
                         }
-                        Text(money(item.amount, item.unit), Modifier.widthIn(max = 144.dp), textAlign = TextAlign.End,
+                        Text(if (masked) "••••" else money(item.amount, item.unit), Modifier.widthIn(max = 144.dp), textAlign = TextAlign.End,
                             color = item.kind.color(), style = MaterialTheme.typography.titleSmall)
                     }
                 }

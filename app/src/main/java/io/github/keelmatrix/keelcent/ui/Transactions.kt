@@ -77,6 +77,10 @@ fun TransactionRow(
                 fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(6.dp))
+        if (LocalPrivacyMask.current) {
+            Text("••••", style = MaterialTheme.typography.titleMedium)
+            return@Row
+        }
         val value = entry.value()
         val target = reportUnit ?: profile.unit
         val accountUnit = profile.accounts.first { it.id == entry.accountId }.unit

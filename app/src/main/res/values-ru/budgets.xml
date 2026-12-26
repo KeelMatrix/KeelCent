@@ -44,5 +44,5 @@
     <string name="bp_effective">Изменения действуют с %1$s. Лимиты прошлых периодов сохранятся.</string>
     <string name="bp_stop">Остановить бюджет</string>
     <string name="bp_stop_body">Остановить лимит с %1$s? Прежние лимиты останутся в истории.</string>
-    <string name="bp_as_of">Бюджеты на %1$s</string>
+
 </resources>

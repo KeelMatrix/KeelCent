@@ -271,7 +271,7 @@ fun Budgets(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PlanDatePicker(initial: LocalDate, dismiss: () -> Unit, choose: (LocalDate) -> Unit) {
+internal fun PlanDatePicker(initial: LocalDate, dismiss: () -> Unit, choose: (LocalDate) -> Unit) {
     val state = rememberDatePickerState(
         initialSelectedDateMillis = initial.toEpochDay() * 86_400_000L, yearRange = 1900..9999
     )

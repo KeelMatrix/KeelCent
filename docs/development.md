@@ -155,12 +155,23 @@ Keep the synthetic cloud profile open in **debug** as its owner. Switch **debug2
 
 ### 7. Verify planning and exchange rates
 
-Use [the rate guide](exchange-rates.md) to verify live rates separately from deterministic currency tests. Version 0.5.0 writes format 3. Apply the tested development rules when upgrading the two clients. The existing generation indexes and payload exemptions also cover plans, schedules and skips.
+Use [the rate guide](exchange-rates.md) to verify live rates separately from deterministic currency tests. Version 0.6.0 retains format 3. Apply the tested development rules when upgrading the two clients. The existing generation indexes and payload exemptions also cover plans, schedules and skips.
 
 1. Record an expense in another currency. Accept a dated estimate, refresh rates, reopen the entry and confirm the saved value has stayed fixed. Replace it with the actual settlement and inspect the journal. Try a missing conversion offline.
 2. Add a recurring payment starting in the future. Confirm the preview leaves balances alone. Skip one date, pause, resume and change the amount. Check historical entries before and after editing an individual occurrence. Historical start dates can create real postings. Use only an isolated test profile.
 3. Create overlapping profile, parent and child limits. Check that one expense appears once in the overall total. Open a weekly, monthly, yearly or custom period, review the drill-down and inspect **Limit history** after a change. Test rollover and a missing currency conversion.
 4. For reproducible two-device scheduling, use [the shared recurring test](../AGENTS.md#shared-recurring-test). It exercises a leap-year month-end using a controlled instant without altering Android time. Verify that the member can manage the schedule only with the appropriate grant.
+
+### 8. Verify reports
+
+Run `./gradlew :app:testDebugUnitTest --tests '*AnalyticsTest' --tests '*PeriodsTest' --tests '*CombinedFilterTest' --tests '*FilterStoreTest' --tests '*HistoryFilterTest' --tests '*ReportQueryTest' --tests '*BudgetPlanTest'`. Use the [definitions](reports.md) when checking rounding and elapsed-period comparisons.
+
+Use only isolated data. Build the primary app and instrumentation packages with `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`. Follow the device installation steps above. Install the test runner using `adb -s SERIAL install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`. With the phone unlocked and no form in progress, run `adb -s SERIAL shell am instrument -w -e class io.github.keelmatrix.keelcent.ui.ReportScreenTest -e reportScreens true io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Add `-e capture true` before the runner to write synthetic window captures to the private app cache. The test temporarily renders an in-memory February 2024 ledger. It never writes that fixture to a real profile, changes the system clock or alters language and theme preferences.
+
+1. Check **Reports** with a quiet day, an empty profile and a multi-year selection. Compare a leap month against an explicit custom range. Inspect the first and last buckets.
+2. Select accounts, categories, payers, creators, types, original currencies, amounts, conversion state and entry method. Save combinations with and without pinned dates. Reopen the app and check them again. Switch profiles and verify isolation.
+3. Select a ring segment, an earlier point and a cash flow bar. Open each value in History. Confirm the entries match the measure. Back should restore the chart. Check a transfer in both native account timelines.
+4. Check report masking and unmasking, English and Russian, both themes and large font sizes. Inspect missing conversion indicators and the affected transaction list. Verify archived categories, a stopped limit and a repeated period with rollover.
 
 ## Optional Codex integration
 

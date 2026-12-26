@@ -57,6 +57,12 @@ Archiving hides an account, payer or category from new entries. The last active 
 
 Editing retains the transaction ID. Duplicating creates an independent entry. Deleted transactions remain in Trash and drop out of totals. Restoration can retain archived references. Deleted profiles keep their child rows for restoration. The app reserves deleted profile names to avoid local restore collisions.
 
+## Local reporting
+
+Version 0.6.0 retains schema 6 and sync format 3. The reporting engine reads the existing authorized snapshot. The journal query projects only entry, actor and display label from non-superseded creation receipts in sequence order. The earliest valid creation agrees with transaction history. Rows with no such receipt keep an unknown creator. Edits and payer changes never reassign the creator. These derived maps are transient and do not change the wire representation.
+
+Saved combinations belong to the viewer and profile on this device. Their storage is separate from financial records. Reporting changes neither the sync checkpoint nor the profile revision. See [report definitions and drill-downs](reports.md).
+
 ## Recurring income and expenses
 
 Each schedule owns a stable UUID. The template day anchors the interval. A separate effective day advances on edits and resumption. Positive intervals support daily, weekly (ISO weekdays), monthly (one or more days) and yearly posting. A missing month day clamps to month end. Colliding clamped dates count once. A February 29 anniversary returns to February 29 in leap years. The local time and zone travel with the template. A daylight-saving gap moves forward by the gap and an overlap uses its earlier offset. An optional count covers calendar slots, including skipped slots, or an inclusive end date may be specified.

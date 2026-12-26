@@ -4,7 +4,7 @@ KeelCent is a native Android app for personal and shared finances. Record expens
 
 ## Getting started
 
-Version 0.5.0 supports Android 10 (API 29) and newer. Build two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, installation and optional Firebase setup.
+Version 0.6.0 supports Android 10 (API 29) and newer. Build two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, installation and optional Firebase setup.
 
 Start with a profile and an account. The reporting currency defaults to USD. Each account, payment and budget can use its own currency. For example, you can record a euro purchase on a dollar card, then add the exact dollar charge when it appears on your statement. KeelCent keeps the original amount and marks incomplete totals until you provide the conversion. Transfers move funds between accounts without adding income or spending.
 
@@ -13,6 +13,12 @@ Start with a profile and an account. The reporting currency defaults to USD. Eac
 - **Exchange rates** in Settings controls automatic updates and manual refresh. For an estimate, open conversions during entry and confirm the dated suggestion. Replace it with the actual charge when available. Refreshing rates leaves recorded amounts alone. The [rate guide](docs/exchange-rates.md) explains public data requests, local caching and offline use.
 - **Recurring transactions** in Settings schedules income and expenses in a chosen currency. A preview has no effect on balances. KeelCent posts due dates locally and catches up when reopened. Edit a posted transaction independently in History or edit the schedule for future dates. Use Skip for a single upcoming payment.
 - **Budgets** compares spending against separate profile, category and subcategory limits. Choose weekly, monthly, yearly or custom intervals. Repeating limits can carry unused amounts forward. Select a period to see spending or open **Limit history** for earlier versions.
+
+## Explore a period
+
+Open **Reports** to compare cash flow, inspect spending by category or person, trace account balances and review previous budgets. Pick a date range, change the chart currency or combine filters. Select a chart value to open its transactions. Back returns to the report. Save frequent combinations for this profile on this device.
+
+Reports use the same offline ledger as History. The [calculation guide](docs/reports.md) explains partial totals, estimates, period comparisons and privacy.
 
 ## Privacy and sync
 

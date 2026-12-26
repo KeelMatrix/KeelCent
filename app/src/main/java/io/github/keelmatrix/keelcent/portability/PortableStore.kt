@@ -100,6 +100,8 @@ internal class PortableStore(
             val labels = mutableMapOf<String, String>()
             for (receipt in creators) if (actors.putIfAbsent(receipt.entryId, receipt.actor) == null)
                 labels[receipt.actor] = receipt.label
+            // A history download can change creator filters and text matches without editing the profile.
+            if (actors != expected.creators || labels != expected.creatorLabels) throw FileBlocked(FileState.STALE)
             val profile = snapshot.domain().copy(creators = actors, creatorLabels = labels, rights = expected.rights)
             TransactionExport.write(output, profile, filter, format, at, guard)
         }

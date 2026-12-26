@@ -43,10 +43,10 @@ internal fun largeArchive(context: Context): Archive {
     val file = File.createTempFile("round-trip-", ".json", context.cacheDir)
     return try {
         val data = fixture(50_000)
-        file.outputStream().use { out -> BackupJson.write(out, data, data.entries.take(100).map(::receipt), instant) }
+        file.outputStream().use { out -> BackupJson.write(out, data, data.entries.map(::receipt), instant) }
         val loaded = file.inputStream().use { input -> BackupJson.read(input) }
         assertEquals(50_000, loaded.snapshot.entries.size)
-        assertEquals(100, loaded.events.size)
+        assertEquals(50_000, loaded.events.size)
         assertEquals(-50_000L, loaded.snapshot.domain().balances.getValue(MoneyUnit.USD))
         loaded
     } finally {

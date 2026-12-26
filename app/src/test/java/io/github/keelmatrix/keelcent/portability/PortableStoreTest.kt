@@ -93,6 +93,16 @@ class PortableStoreTest {
         assertEquals(0, output.size())
     }
 
+    @Test fun historyArrivingAfterPreviewCannotChangeAFilteredSelection() = runBlocking(Dispatchers.IO) {
+        val p = create()
+        val stale = p.copy(creators = emptyMap(), creatorLabels = emptyMap())
+        val target = ByteArrayOutputStream()
+        blocked(FileState.STALE) {
+            PortableStore(db, viewer, stale, { true }).write(target, HistoryFilter(search = "author"), ExportFormat.JSON)
+        }
+        assertEquals(0, target.size())
+    }
+
     @Test fun liveGrantRequiredForBothExportsAndBackups() = runBlocking(Dispatchers.IO) {
         val (p, grant) = shared()
         assertTrue(p.mayExport())

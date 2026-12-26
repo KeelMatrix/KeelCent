@@ -229,7 +229,7 @@ class RestoreStoreTest {
         assertEquals(50_000, copy.entries.size)
         assertTrue(copy.trash.isEmpty())
         assertEquals(-50_000L, copy.balances.getValue(usd))
-        assertEquals(100, copy.creators.size)
+        assertEquals(50_000, copy.creators.size)
         assertEquals(archive.events.size, db.journal().portableHistory(id).size)
     }
 }

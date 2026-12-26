@@ -88,6 +88,18 @@ class Collaboration(
         }
     }
 
+    /** A stale grant or a partial replica cannot release a file. No offline grant fallback. */
+    internal suspend fun exportAllowed(owner: String, profile: String, version: Long, generation: Long): Boolean {
+        val ref = participants(owner, profile).document(uid)
+        return atomic { tx ->
+            val participant = parseParticipant(tx.get(ref)) ?: return@atomic false
+            if (!participant.active || Right.VIEW !in participant.rights || Right.EXPORT !in participant.rights ||
+                participant.changed != version) return@atomic false
+            val head = tx.get(checkNotNull(ref.parent.parent))
+            head.exists() && head.getString("ownerId") == owner && head.getLong("generation") == generation
+        }
+    }
+
     suspend fun invite(owner: String, profile: String, email: String): String {
         val address = inviteEmail(email)
         if (address == inviteEmail(checkNotNull(session().email))) throw SharingException(SharingError.ALREADY_JOINED)

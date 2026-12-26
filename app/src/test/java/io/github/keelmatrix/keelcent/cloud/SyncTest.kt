@@ -811,6 +811,32 @@ class SyncTest {
     }
 
     @Test
+    fun staleHeaderCannotReplaceInitialTokenAfterLostAcknowledgement() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val original = localExpense()
+        val id = original.id
+        a.signedIn.claim(original)
+        repeat(3) { a.update(id, Change.Save(original.entries.single().extra("Offline $it", 100L))) }
+        val source = a.profile(id)
+        a.engine.link(source)
+        // The background worker fetched empty heads before the foreground upload took the lock.
+        val stale = remote.heads()
+        remote.dropNextAck = true
+        assertTrue(runCatching { a.sync() }.isFailure)
+        assertEquals(INITIAL_UPLOAD_COUNT, remote.heads().getValue(id).count)
+        a.update(id, Change.Rename("Edited while offline"))
+        // A stale attempt may fail. It must never overwrite the first operation's only receipt key.
+        runCatching { a.engine.reconcile(stale) }
+        a.restart()
+        a.sync()
+        b.sync()
+        assertEquals(2, remote.commits.size)
+        assertEquals("Edited while offline", b.profile(id).name.en)
+        assertEquals(source.balances, b.profile(id).balances)
+        assertEquals(4, b.db.journal().portableHistory(id).size)
+    }
+
+    @Test
     fun interruptedRestoredProfileCannotPostMissingSlotsOnAnotherInstall() = runBlocking(Dispatchers.IO) {
         remote.journaled = true
         val profile = syntheticLedger(a.db)

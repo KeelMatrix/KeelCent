@@ -64,19 +64,19 @@ class SyncEngine(
         conflicts
     }
 
-    private suspend fun exchange(id: String, head: Head?): Conflict? {
+    private suspend fun exchange(id: String, offered: Head?): Conflict? {
         val current = db.withTransaction {
             val row = links.profile(id) ?: return@withTransaction null
             val progress = requireNotNull(links.metadata(id))
             require(progress.uid == uid && progress.linked && progress.sharedOwner == remote.member?.owner)
-            if (head != null && !progress.blocked && progress.pendingToken == null &&
-                progress.generation == head.generation && progress.acknowledged == row.audit.revision &&
-                progress.withGrant(head.member) == progress) return@withTransaction progress to null
+            if (offered != null && !progress.blocked && progress.pendingToken == null &&
+                progress.generation == offered.generation && progress.acknowledged == row.audit.revision &&
+                progress.withGrant(offered.member) == progress) return@withTransaction progress to null
             val binding = requireNotNull(links.binding(id))
             binding to dao.read(row)
         }
         if (current == null) {
-            val server = requireNotNull(head)
+            val server = requireNotNull(offered)
             check(server.count != INITIAL_UPLOAD_COUNT)
             val incoming = download(id, server)
             val log = remote.events(id, 0, server.generation)
@@ -90,6 +90,10 @@ class SyncEngine(
         }
         var binding = current.first
         var snapshot = current.second ?: return null
+        // A worker or listener may have fetched its header before waiting for the writer.
+        // Check the server under the lock before replacing an unconfirmed operation token.
+        val head = if (binding.pendingToken != null && (offered?.generation ?: 0L) <= binding.generation)
+            remote.heads()[id] else offered
         val generation = head?.generation ?: 0L
         if (generation < binding.generation) return null
         if (head != null && head.member != null) {

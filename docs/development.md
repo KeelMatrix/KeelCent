@@ -114,11 +114,11 @@ firebase apps:sdkconfig ANDROID DEBUG2_APP_ID --project PROJECT_ID --out app/src
 git check-ignore .firebaserc app/src/debug/google-services.json app/src/debug2/google-services.json
 ```
 
-All three paths should be ignored. Verify the package, signing fingerprint and web OAuth client in each file. Credential Manager uses the generated `default_web_client_id`. Refresh the files after OAuth or signing changes. Rebuild both APKs and install them with the in-place commands above. Never commit client files, tokens, local settings, keys, debug logs or device captures.
+All three paths should be ignored. Verify the package, signing fingerprint and web OAuth client in each file. Credential Manager uses the generated `default_web_client_id`. Refresh the files after OAuth or signing changes. For a local-only installation or an update within the same Firebase project, rebuild both APKs and install them with the in-place commands above. Never repoint an installed cloud workspace to a different project. UIDs are project-specific. For a new project use an independent installation and [manual transfer](portability.md). Never commit client files, tokens, local settings, keys, debug logs or device captures.
 
 ### 4. Initialize the instance administrator
 
-Use the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) with the Google account that owns the development project. Run `gcloud auth login` and verify the active account with `gcloud auth list`. Confirm the project and owner before running the bootstrap. Pipe the short-lived token directly to the helper without saving it, printing it or pasting it into a command.
+The bootstrap verifies a direct, unconditional `roles/owner` binding for the individual Google user. Group, inherited and conditional grants do not qualify. Use the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) with the Google account that owns the development project. Run `gcloud auth login` and verify the active account with `gcloud auth list`. Confirm the project and owner before running the bootstrap. Pipe the short-lived token directly to the helper without saving it, printing it or pasting it into a command.
 
 ```sh
 gcloud auth print-access-token | node security/admin.mjs PROJECT_ID
@@ -155,7 +155,7 @@ Keep the synthetic cloud profile open in **debug** as its owner. Switch **debug2
 
 ### 7. Verify planning and exchange rates
 
-Use [the rate guide](exchange-rates.md) to verify live rates separately from deterministic currency tests. Version 0.7.0 retains format 3. Apply the tested development rules when upgrading the two clients. The existing generation indexes and payload exemptions also cover plans, schedules and skips.
+Use [the rate guide](exchange-rates.md) to verify live rates separately from deterministic currency tests. Version 0.8.0 retains format 3. Apply the tested development rules when upgrading the two clients. The existing generation indexes and payload exemptions also cover plans, schedules and skips.
 
 1. Record an expense in another currency. Accept a dated estimate, refresh rates, reopen the entry and confirm the saved value has stayed fixed. Replace it with the actual settlement and inspect the journal. Try a missing conversion offline.
 2. Add a recurring payment starting in the future. Confirm the preview leaves balances alone. Skip one date, pause, resume and change the amount. Check historical entries before and after editing an individual occurrence. Historical start dates can create real postings. Use only an isolated test profile.
@@ -179,7 +179,7 @@ Read [the procedure and safety notes](portability.md) before testing. Use only i
 
 Build both app variants. Build instrumentation separately using `./gradlew :app:assembleDebugAndroidTest` and `./gradlew -PdeviceVariant=debug2 :app:assembleDebug2AndroidTest`. Install each app with the procedure above, then each matching instrumentation APK with `adb -s SERIAL install -r -t app/build/outputs/apk/androidTest/VARIANT/app-VARIANT-androidTest.apk`. Replace VARIANT with debug or debug2. Unlock the test device and leave both apps in the background.
 
-For the bilingual screen test run `adb -s SERIAL shell am instrument -w -e class io.github.keelmatrix.keelcent.ui.FileScreenTest -e fileScreens true io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Add `-e capture true` before the runner for optional synthetic window captures and two sample CSV files in the private debug cache. This test substitutes an empty activity and a private content URI. Separately check the actual system picker and chooser manually with synthetic files only.
+For the bilingual screen test run `adb -s SERIAL shell am instrument -w -e class io.github.keelmatrix.keelcent.ui.FileScreenTest -e fileScreens true io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Add `-e capture true` before the runner for optional synthetic window captures and two sample CSV files in the private debug cache. This test substitutes an empty activity and a private content URI. The separate `systemDocuments` check in [the quality guide](quality.md) opens and cancels the native dialogs. Manually verify destination-specific writes and read grants with a synthetic fixture before distribution.
 
 For the cross-APK test replace FIXTURE everywhere with **one new** value consisting of M8- and 16 random lowercase hexadecimal digits. Use the same value for both phases. Test databases are separate from the app ledgers. The private cache files contain synthetic records only.
 
@@ -191,3 +191,7 @@ For the cross-APK test replace FIXTURE everywhere with **one new** value consist
 ## Optional Codex integration
 
 The [official Firebase plugin](https://firebase.google.com/docs/ai-assistance/mcp-server) includes MCP. Run `codex plugin marketplace add firebase/agent-skills` and `codex plugin add firebase@firebase`, then restart Codex in the directory containing `firebase.json`. Verify account and project before cloud operations.
+
+## Quality review
+
+Use the [verification guide](quality.md) for the physical UI harness, fault injection, scale measurements and resource budgets. Rebuild and check [third-party notices](licences.md) after dependency changes. For a local-only clone without Firebase, verify both APKs before adding the two ignored client files.

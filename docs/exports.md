@@ -16,6 +16,8 @@ Both dialects use UTF-8 with a byte order mark, one header record and CRLF recor
 
 * In [Excel](https://support.microsoft.com/en-us/excel/opening-csv-utf-8-files-correctly-in-excel) use **Data → From Text/CSV**, choose UTF-8 and match the separator. In Power Query select CSV-style quoting, allow quoted line breaks and disable automatic type detection. The legacy text import wizard can split a quoted multiline note into extra rows. Check the row count against the KeelCent preview. Use text columns for dates, identifiers, rates and exact amounts before automatic type conversion. [Excel limits numeric precision](https://support.microsoft.com/en-us/excel/keeping-leading-zeros-and-large-numbers) to 15 significant digits.
 * In [LibreOffice Calc](https://help.libreoffice.org/latest/en-US/text/shared/00/00000208.html) use the text import dialog. Select UTF-8, the chosen delimiter, double quotes and quoted fields as text. Keep formula evaluation off.
+
+The [quality checks](quality.md) used two synthetic rows and all 52 columns with both delimiters. The Excel Power Query source uses `Csv.Document` with `Encoding=65001`, the selected delimiter and `QuoteStyle=QuoteStyle.Csv`. Remove the automatic **Changed Type** step before loading. Opening a CSV by double-clicking uses application and regional defaults that can change numbers or dates.
 * A leading apostrophe guards cells beginning with formula markers, their full-width equivalents, tab or line breaks. The check includes hidden formatting and leading whitespace. This can change how a text field appears. JSON preserves the original text. Spreadsheet programs can remove escapes on another save, as [OWASP describes](https://owasp.org/www-community/attacks/CSV_Injection). Import each copy as text.
 
 ## JSON

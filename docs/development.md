@@ -148,10 +148,19 @@ Keep the synthetic cloud profile open in **debug** as its owner. Switch **debug2
 | Viewer | Read the profile |
 | Contributor | Viewer plus creating transactions and editing, deleting or restoring their own |
 | Editor | Contributor plus editing, deleting or restoring transactions created by others |
-| Manager | All listed permissions, including member management and reserved permissions for future features |
+| Manager | All listed permissions, including member management, recurrence and the reserved export permission |
 
 4. Give the member Contributor access and link an active payer. Record an expense in **debug2**, choose a different payer and check **Recorded by** and **Change history** on both sides. The authenticated recorder determines own-transaction rights. A payer is a financial label. Delete and restore the expense, then compare history. Older transactions may have unknown attribution. Competing local changes superseded during member conflict resolution stay marked in history while access remains.
 5. Sync pending edits first. Test **Remove member** and verify the member loses access after reconnecting. Invite them again with a fresh code, disable viewing and check **Profiles you joined → Leave**. Historical transactions remain with the owner. Sign out of each app and verify that neither account’s private profiles are visible.
+
+### 7. Verify planning and exchange rates
+
+Use [the rate guide](exchange-rates.md) to verify live rates separately from deterministic currency tests. Version 0.5.0 writes format 3. Apply the tested development rules when upgrading the two clients. The existing generation indexes and payload exemptions also cover plans, schedules and skips.
+
+1. Record an expense in another currency. Accept a dated estimate, refresh rates, reopen the entry and confirm the saved value has stayed fixed. Replace it with the actual settlement and inspect the journal. Try a missing conversion offline.
+2. Add a recurring payment starting in the future. Confirm the preview leaves balances alone. Skip one date, pause, resume and change the amount. Check historical entries before and after editing an individual occurrence. Historical start dates can create real postings. Use only an isolated test profile.
+3. Create overlapping profile, parent and child limits. Check that one expense appears once in the overall total. Open a weekly, monthly, yearly or custom period, review the drill-down and inspect **Limit history** after a change. Test rollover and a missing currency conversion.
+4. For reproducible two-device scheduling, use [the shared recurring test](../AGENTS.md#shared-recurring-test). It exercises a leap-year month-end using a controlled instant without altering Android time. Verify that the member can manage the schedule only with the appropriate grant.
 
 ## Optional Codex integration
 

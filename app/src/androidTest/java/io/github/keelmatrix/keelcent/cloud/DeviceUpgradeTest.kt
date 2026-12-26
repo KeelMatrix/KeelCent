@@ -31,7 +31,7 @@ class DeviceUpgradeTest {
         require(BuildConfig.DEBUG && context.packageName == "io.github.keelmatrix.keelcent.debug2")
         check(context.getDatabasePath("keelcent.db").exists())
         val db = KeelDatabase.instance(context).openHelper.readableDatabase
-        check(db.version == 5)
+        check(db.version == 6)
         val query = """
             SELECT EXISTS (
               SELECT 1 FROM profiles p

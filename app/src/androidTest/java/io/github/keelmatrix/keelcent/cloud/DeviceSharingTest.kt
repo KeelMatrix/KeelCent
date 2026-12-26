@@ -48,15 +48,15 @@ class DeviceSharingTest {
         val id = args.getString("id")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val owner = when (phase) {
-            "seed", "invite", "qr", "grant", "parallel", "clash", "downgrade", "remove" -> true
-            "recipient", "accept", "acceptQr", "offline", "resume", "resolve", "pending", "denied" -> false
+            "plan", "dueOwner", "convergeOwner", "finishOwner", "seed", "invite", "qr", "grant", "parallel", "clash", "downgrade", "remove" -> true
+            "loadPlan", "dueMember", "convergeMember", "finishMember", "recipient", "accept", "acceptQr", "offline", "resume", "resolve", "pending", "denied" -> false
             else -> error("Unknown sharing phase")
         }
         val variant = if (owner) "debug" else "debug2"
         require(BuildConfig.DEBUG && BuildConfig.CLOUD_CONFIGURED)
         require(context.packageName == "io.github.keelmatrix.keelcent.$variant")
         require(context.packageName == BuildConfig.APPLICATION_ID)
-        require(fixture.matches(Regex("M5-validation-[0-9a-f]{16}")))
+        require(fixture.matches(Regex("M[56]-validation-[0-9a-f]{16}")))
         require(project.matches(Regex("[a-z][a-z0-9-]*-dev(-[a-z0-9-]+)?")))
         require(FirebaseApp.getInstance().options.projectId == project)
         if (phase == "seed") require(id == null) else require(id != null && UUID.fromString(id).toString() == id)
@@ -218,8 +218,70 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
         check(auth.currentUser?.uid == uid && LedgerStore(db).profiles.first().isEmpty())
     }
 
+    // Both installations evaluate this same leap-year horizon without changing system time.
+    private val horizon = java.time.Instant.parse("2096-04-01T00:00:00Z")
+    private val anchor = LocalDate.of(2096, 1, 31)
+
+    private suspend fun publishPlan() {
+        check(fixture.startsWith("M6-"))
+        val p = profile()
+        check(p.entries.single().note.en == "Seed" && p.schedules.isEmpty())
+        sharing.permissions(participant(), rights + Right.RECURRING + Right.BUDGETS)
+        val template = p.entries.single().copy(id = "", revision = 0, amount = 250L, date = anchor,
+            note = LocalName("Scheduled"), zone = "UTC", quotes = mapOf(MoneyUnit.EUR to Quote(200L, "0.8")))
+        store.change(p, Change.Schedule(Schedule("", template, Frequency.MONTHLY, count = 3)))
+        val series = profile().schedules.single()
+        store.change(profile(), Change.Skip(series.id, LocalDate.of(2096, 2, 29)))
+        val key = UUID.randomUUID().toString()
+        store.change(profile(), Change.Plan(BudgetPlan(key, key, null, 2000L, MoneyUnit.EUR, BudgetPeriod.YEARLY,
+            LocalDate.of(2096, 1, 1), LocalDate.of(2096, 12, 31), true, true)))
+        sync()
+        check(profile().entries.size == 1)
+    }
+
+    private suspend fun processDue() {
+        check(fixture.startsWith("M6-"))
+        val p = profile()
+        check(p.schedules.size == 1 && p.skips.size == 1 && p.entries.size == 1)
+        firestore.disableNetwork().await()
+        check(store.postDue(horizon) == 2 && store.postDue(horizon) == 0)
+        check(profile().entries.size == 3 && db.journal().pending(pid).size == 2)
+    }
+
+    private suspend fun converge() {
+        check(fixture.startsWith("M6-"))
+        // A racing header can advance while reading the other phone's generation.
+        for (attempt in 1..4) {
+            try {
+                sync()
+                break
+            } catch (changed: IllegalStateException) {
+                if (attempt == 4 || changed.message != "Remote revision changed") throw changed
+                kotlinx.coroutines.delay(500L * attempt)
+            }
+        }
+        val p = profile()
+        val generated = p.entries.filter { it.scheduleId != null }
+        check(generated.map { it.date }.toSet() == setOf(anchor, LocalDate.of(2096, 3, 31)))
+        check(generated.size == 2 && p.balances[MoneyUnit.USD] == 9400L)
+        check(p.plans.single().rollover && p.plans.single().unit == MoneyUnit.EUR)
+        for (entry in generated) {
+            check(entry.amountIn(MoneyUnit.EUR) == 200L)
+            check(db.journal().history(pid, entry.id).first().count { it.generation > 0 } == 1)
+        }
+        check(store.postDue(horizon) == 0)
+    }
+
     private suspend fun ownerPhase(phase: String) {
         when (phase) {
+            "plan" -> publishPlan()
+            "dueOwner" -> processDue()
+            "convergeOwner" -> converge()
+            "finishOwner" -> {
+                converge()
+                check(profile().schedules.single().paused)
+                sharing.remove(participant())
+            }
             "seed" -> {
                 check(!firestore.document("users/$uid/ledgers/$pid").get(Source.SERVER).await().exists())
                 store.change(profile(), Change.Payer(null, "Guest payer"))
@@ -287,6 +349,19 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
 
     private suspend fun memberPhase(phase: String, member: Participant) {
         when (phase) {
+            "loadPlan" -> {
+                sync()
+                check(Right.RECURRING in profile().rights && profile().skips.size == 1)
+                check(profile().entries.size == 1 && profile().plans.single().amount == 2000L)
+            }
+            "dueMember" -> processDue()
+            "convergeMember" -> converge()
+            "finishMember" -> {
+                converge()
+                val p = profile()
+                store.change(p, Change.Schedule(p.schedules.single().copy(paused = true)))
+                sync()
+            }
             "accept", "acceptQr" -> {
                 sync()
                 check(profile().rights == setOf(Right.VIEW) && profile().entries.single().amount == 100L)
@@ -350,7 +425,7 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
                 check(auth.currentUser?.uid == uid)
                 val doc = firestore.document("users/$owner/ledgers/$pid").get(Source.SERVER).await()
                 if (!doc.exists()) return emptyMap()
-                check(doc.getString("ownerId") == owner && doc.getLong("format") == 2L)
+                check(doc.getString("ownerId") == owner && doc.getLong("format") == 3L)
                 return mapOf(pid to Head(checkNotNull(doc.getLong("generation")), checkNotNull(doc.getString("operation")),
                     checkNotNull(doc.getLong("count")).toInt(), source.member))
             }

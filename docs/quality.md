@@ -1,4 +1,20 @@
-# Engineering review · 0.8.1
+# Release verification · 1.0.0
+
+**Distribution remains on hold pending the owner sign-in and end-to-end device checks.** The signed application is installed alongside the two development packages. No financial profile was copied to production or uploaded automatically.
+
+### What passed
+
+- Both development variants and the non-debuggable release compiled at version 1.0.0 (11). Each ran 223 host tests in 32 suites, including seven populated Room migrations. These are the same test cases across three builds. Lint reported zero errors. The development reports mention Gradle and the Compose BOM and the release report mentions the BOM. No dependency changes were needed.
+- All 28 authorization cases passed in the local Firestore emulator. A separate billing-free project has an independent Android client, Google-only authentication, matching web and Android OAuth clients, both release certificate fingerprints and the owner-verified administrator marker. The Frankfurt Standard Native default database matched the exact repository rules, all field exemptions and the ready invitations index. An anonymous administrator read was denied. No real quota stress or public distribution was performed.
+- A clean checkout rejected a missing project pin, missing release file and development project mismatch. With a synthetic debug client, the second development build used offline resources. Removing that client without cleaning produced an offline debug APK without stale cloud resources.
+- The 66,017,789-byte release APK passed signature, alignment, manifest and [notice checks](licences.md#before-private-distribution). It has a single v3 signer distinct from the development key. A separate signing run reproduced the file exactly. A password-protected test copy signed a challenge verified against the original certificate. An independent, offline owner backup still needs confirmation.
+- The installed APK matched the local SHA-256. The release process started and Firebase initialization succeeded with the screen locked. The existing development APK created and reread a synthetic backup in an isolated test database. A separate host check ran the release code against those exact bytes in a new Room database. It verified the independent binding, regenerated IDs, creator separation, duplicate detection, no repeated scheduled postings, USD 228.50 and EUR 13.25, KWD precision, historical conversions, budgets, archives, five active transactions and ten historical events. It reopened the database before comparing results. The host check used a temporary fixture outside the repository.
+
+### Remaining physical verification
+
+With the owner present, verify Google sign-in and persistent administrator access after a restart. Use only the staged synthetic backup in the production document picker. Confirm the figures above, local isolation before linking, explicit synchronization, offline changes, invitations, permissions, rates, reports, export, notices, English and Russian, both themes and in-place update behavior. Record actual signed-build launch timings. The 0.8.1 results below describe a previous build. The installed production application has its own identity. Verify the OAuth audience in the owner console before widening access. See [private scope](private-install.md), [migration](migration.md) and [release operations](release.md).
+
+## Engineering review · 0.8.1 (historical)
 
 **Decision:** the initial download can now span capacity resets. Controlled testing can continue on Spark. Production remains on hold. This review supersedes the large-download assessment in the historical 0.8.0 section below.
 

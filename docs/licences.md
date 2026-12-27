@@ -4,7 +4,7 @@ KeelCent source is distributed under the [Apache License 2.0](../LICENSE). Keep 
 
 ## Android inventory
 
-The [offline notices asset](../app/src/main/assets/THIRD_PARTY_NOTICES.txt) lists resolved module coordinates, licence declarations and bundled acknowledgements. KeelCent includes the asset in both development variants. See Google's [open source notices guidance](https://developers.google.com/android/guides/opensource).
+The [offline notices asset](../app/src/main/assets/THIRD_PARTY_NOTICES.txt) lists resolved module coordinates, licence declarations and bundled acknowledgements. KeelCent includes the asset in all three variants. See Google's [open source notices guidance](https://developers.google.com/android/guides/opensource).
 
 For 0.8.0 the resolved `debugRuntimeClasspath` had 201 distinct coordinates and `debug2RuntimeClasspath` had 195. The difference was six Compose tooling and preview coordinates. The combined review examined 151 cached Android and Java archives. The other coordinates include platforms and multiplatform metadata. Executable code can contain fewer components than the resolved graph.
 
@@ -35,6 +35,8 @@ The inventory covers these Android runtime graphs. Host test runners, Gradle plu
 
 ## Before private distribution
 
+The 1.0.0 release runtime graph contained 195 coordinates. All were present in the 201-coordinate asset. Regenerating the release inventory inspected 148 cached archives and 29 notice groups. Every acknowledgement line was represented in the bundled text. The asset in the actual signed APK matched its source byte for byte. No Analytics, Crashlytics or Compose preview tooling was present in the release dependency graph. Repeat this comparison for any changed dependencies.
+
 A separate 0.8.1 build with a local test ID and no Firebase configuration resolved 195 release components. All appeared in the 201-component inventory. Its APK contained one notice asset identical to the build input. This verifies packaging for that dependency graph. Repeat the comparison using `./gradlew --console=plain :app:dependencies --configuration releaseRuntimeClasspath` and inspect the actual signed package and Settings screen before distribution.
 
-Keep attribution accessible and preserve applicable vendor terms. In particular, see the [Play Core terms](https://developer.android.com/guide/playcore) for redistribution within the app. Review [Google OAuth production requirements](https://developers.google.com/identity/protocols/oauth2/policies#homepage) separately from dependency notices. The operator needs a public app description on a verified domain they own, with links to terms and a privacy policy. Check the [user data disclosures](https://developers.google.com/terms/api-services-user-data-policy) against real use. These requirements do not require publishing the APK or repository. No production domain or policy pages were verified in this pass.
+Keep attribution accessible and preserve applicable vendor terms. See the [Play Core terms](https://developer.android.com/guide/playcore) for redistribution within the app. For a small group of personally known users, review [private distribution and personal-use boundaries](private-install.md) and the [Google data policy](https://developers.google.com/terms/api-services-user-data-policy). Reassess the [OAuth production requirements](https://developers.google.com/identity/protocols/oauth2/policies) before expanding beyond personal use. A qualifying production OAuth app requires a public homepage on an owned, verified domain, with a description, privacy policy and terms. That requirement is separate from the Firebase project name and the release build type.

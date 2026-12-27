@@ -1,6 +1,6 @@
 # Release verification · 1.0.0
 
-**Distribution remains on hold pending the owner sign-in and end-to-end device checks.** The signed application is installed alongside the two development packages. No financial profile was copied to production or uploaded automatically.
+**The signed 1.0.0 build passed the owner-device checks for a controlled private rollout.** Preserve the original installations and backups. Complete the signing-key backup before handing out the APK.
 
 ### What passed
 
@@ -10,9 +10,21 @@
 - The 66,017,789-byte release APK passed signature, alignment, manifest and [notice checks](licences.md#before-private-distribution). It has a single v3 signer distinct from the development key. A separate signing run reproduced the file exactly. A password-protected test copy signed a challenge verified against the original certificate. An independent, offline owner backup still needs confirmation.
 - The installed APK matched the local SHA-256. The release process started and Firebase initialization succeeded with the screen locked. The existing development APK created and reread a synthetic backup in an isolated test database. A separate host check ran the release code against those exact bytes in a new Room database. It verified the independent binding, regenerated IDs, creator separation, duplicate detection, no repeated scheduled postings, USD 228.50 and EUR 13.25, KWD precision, historical conversions, budgets, archives, five active transactions and ten historical events. It reopened the database before comparing results. The host check used a temporary fixture outside the repository.
 
-### Remaining physical verification
+### Signed release on the Samsung Galaxy S24 Ultra
 
-With the owner present, verify Google sign-in and persistent administrator access after a restart. Use only the staged synthetic backup in the production document picker. Confirm the figures above, local isolation before linking, explicit synchronization, offline changes, invitations, permissions, rates, reports, export, notices, English and Russian, both themes and in-place update behavior. Record actual signed-build launch timings. The 0.8.1 results below describe a previous build. The installed production application has its own identity. Verify the OAuth audience in the owner console before widening access. See [private scope](private-install.md), [migration](migration.md) and [release operations](release.md).
+The signed production APK was exercised on a Galaxy S24 Ultra beside the original development installations. Google sign-in matched the independently verified project owner. The app displayed **Instance administrator** and retained the session across a cold start. Two Android activity launches after a process stop took 187 ms on the empty workspace and 181 ms offline with the fixture (ADB TotalTime, single observations, excluding synchronization time).
+
+- Restored a complete synthetic development backup through Android DocumentsUI. Production had zero cloud ledgers both before and after local restore. Verified Home in Russian dark and English light, then restored system preferences. Opened bundled notices, refreshed Frankfurter rates, checked budget utilization and the completed monthly schedule.
+- Saved an all-time report CSV and a new full backup through the same document provider. All five unique CSV rows matched the restored originals in minor units, scales, currencies, accounts and payers, including KWD 1.250. Both backup digests, eleven sections, remapped relationships, archived account, one recoverable deletion, ten events, three budget versions, recurring schedule and skip matched. Independent balances agreed with Home. Reports showed income USD 50.25, estimated expenses USD 11.75 and estimated net USD 38.50.
+- Explicit linking created one cloud ledger of 35 rows and six initial entry receipts, with no participants. Imported private history stays local as [documented](migration.md). A reserved test address lacked profile-creation access. The app generated an invitation and QR code, then revoked it. An independent read confirmed revocation. No code was sent and no access granted.
+- With Wi-Fi and mobile data off and no active Android network, a USD 1.00 expense reduced the USD balance to 227.50. Both applicable budgets showed the new dollar spent. This survived a process stop and cold restart while the cloud counts were unchanged. After reconnection the app synchronized automatically. Independent inspection confirmed one additional expense in USD under the owner, one new receipt, no duplication and no conflicts.
+- Reinstalling the byte-identical signed APK over itself succeeded. The session, administrator status, balances and synchronized state persisted. Cold launch took 203 ms. This tests same-version replacement. A future higher-version APK has yet to be tested. A hot return took 48 ms and Android recorded no release crash or ANR exits. The synthetic profile was moved to recoverable Deleted profiles. Its deletion marker and revoked invitation were confirmed remotely. Three QA documents were removed from the phone after hash verification.
+
+### Private distribution checks
+
+The owner confirmed **External** and **In production** in Google Auth Platform. This concerns Google sign-in. Financial access remains subject to Firestore rules. The APK has not been published or sent to anyone. Before distribution, secure an independent offline copy of the signing key and keep the recovery passphrase separately.
+
+The live checks covered owner access, denial of creation rights for the test address, invitation creation and revocation. Acceptance and restricted-member operations with a second Google account on this exact release remain unverified outside the rules emulator. Confirm them with the first trusted invitee on an isolated profile before sharing financial records. The 0.8.1 results below describe a previous build. See [private scope](private-install.md), [migration](migration.md) and [release operations](release.md).
 
 ## Engineering review · 0.8.1 (historical)
 

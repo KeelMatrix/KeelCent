@@ -3,6 +3,8 @@ package io.github.keelmatrix.keelcent.storage
 import androidx.room.withTransaction
 import io.github.keelmatrix.keelcent.data.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
@@ -301,6 +303,106 @@ class LedgerStoreTest {
         val denied = runCatching { recipient.change(cached, Change.Save(cached.expense())) }
         assertTrue(denied.exceptionOrNull() is IllegalArgumentException)
         assertTrue(db.ledger().entries(id).isEmpty())
+    }
+
+    @Test
+    fun targetedSavesMatchColdSnapshotsAndRespectRollbackAndOtherWriters() = runBlocking(Dispatchers.IO) {
+        val id = store.create("Daily", MoneyUnit.USD, "Bank", 500)
+        val updates = Channel<Profile>(Channel.UNLIMITED)
+        val observer = launch { store.profiles.collect { updates.send(it.single()) } }
+        suspend fun next(): Profile {
+            val visible = withTimeout(10_000) { updates.receive() }
+            assertEquals(read(id), visible)
+            return visible
+        }
+        try {
+            var p = next()
+            val draft = p.expense()
+            for (days in listOf(0L, 2L, -1L, 2L)) {
+                store.change(p.copy(entries = emptyList()), Change.Save(draft.copy(date = draft.date.plusDays(days))))
+                p = next()
+            }
+            val old = p.entries.last()
+            val edited = old.copy(date = old.date.plusDays(40), amount = 15)
+            store.change(p, Change.Save(edited))
+            p = next()
+            assertEquals(old.id, p.entries.first().id)
+            assertEquals(4, p.creators.size)
+            val committed = p
+            val failure = runCatching {
+                db.withTransaction {
+                    store.change(committed, Change.Save(draft.copy(amount = 99)))
+                    throw IllegalStateException("Roll back nested edit")
+                }
+            }
+            assertTrue(failure.isFailure)
+            // Same next revision as the rolled-back save, but no matching local receipt.
+            LedgerStore(db).change(p, Change.Rename("Other writer"))
+            p = next()
+            assertEquals("Other writer", p.name.en)
+            assertEquals(committed.entries, p.entries)
+            assertEquals(5, db.journal().portableHistory(id).size)
+            store.change(p, Change.Trash(p.entries.first(), true))
+            p = next()
+            store.change(p, Change.Trash(p.trash.single(), false))
+            assertEquals(4, next().entries.size)
+        } finally {
+            observer.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun targetedWritesUsePersistedOwnershipAndCurrentPermissions() = runBlocking(Dispatchers.IO) {
+        val guest = LedgerStore(db, "guest")
+        val id = guest.create("Shared", MoneyUnit.USD, "Wallet", 500)
+        val link = Binding(id, "guest", linked = true, sharedOwner = "owner", rights = "VIEW,CREATE")
+        db.sync().put(link)
+        val initial = guest.profiles.first().single()
+        guest.change(initial, Change.Save(initial.expense()))
+        val p = guest.profiles.first().single()
+        val original = p.entries.single()
+        val edit = Change.Save(original.copy(amount = 100))
+        val forged = p.copy(ownerUid = null, recordedHere = emptySet())
+        assertTrue(runCatching { guest.change(forged, edit) }.isFailure)
+        db.sync().put(link.copy(rights = "VIEW,EDIT_OWN"))
+        guest.change(forged, edit)
+        val updated = guest.profiles.first().single()
+        assertEquals(100L, updated.entries.single().amount)
+        db.sync().put(link.copy(rights = "VIEW,DELETE_OTHERS"))
+        val trash = Change.Trash(updated.entries.single(), true)
+        assertTrue(runCatching { guest.change(updated.copy(recordedHere = emptySet()), trash) }.isFailure)
+        assertEquals(2, db.journal().pending(id).size)
+    }
+
+    @Test
+    fun postingBoundFallsBackToExactGrossIncludingOpeningTrashAndQuotes() = runBlocking(Dispatchers.IO) {
+        val unit = MoneyUnit.valueOf("CLF")
+        val max = unit.maximum
+        val count = (Long.MAX_VALUE / max).toInt()
+        val id = store.create("Four decimals", unit, "Cash", -(Long.MAX_VALUE % max))
+        val p = read(id)
+        val actor = checkNotNull(db.ledger().actor())
+        val base = EntryRow("", id, "EXPENSE", max, unit.name, p.categories.first().id,
+            p.accounts.first().id, null, p.members.first().id, 0L, 0L, "UTC", "Seed",
+            Audit(1, actor, 1, actor, 1), unit.scale, "")
+        db.restores().addEntries(List(count) { i ->
+            base.copy(id = newId(), audit = base.audit.copy(deletedAt = if (i == 0) 1L else null))
+        })
+        val full = read(id)
+        assertEquals(-Long.MAX_VALUE + max, full.accountBalance(full.accounts.single().id))
+        // Give the writer a snapshot that omits all old rows. Only SQL can prove headroom.
+        val over = p.expense().copy(amount = 1)
+        for (draft in listOf(over, over.copy(unit = MoneyUnit.USD, quotes = mapOf(unit to Quote(1))))) {
+            val failure = runCatching { store.change(p, Change.Save(draft)) }
+            assertTrue(failure.exceptionOrNull() is ArithmeticException)
+        }
+        assertEquals(full, read(id))
+        assertTrue(db.journal().portableHistory(id).isEmpty())
+        // The conservative bound must not reject a safe edit at Long.MAX_VALUE.
+        val edit = full.entries.first().copy(note = LocalName("Corrected"))
+        val after = full.applyAndRead(Change.Save(edit))
+        assertEquals(full.balances, after.balances)
+        assertEquals(1, db.journal().portableHistory(id).size)
     }
 
     @Test

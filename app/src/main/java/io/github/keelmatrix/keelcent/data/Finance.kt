@@ -100,6 +100,17 @@ object Finance {
         }
     }
 
+    /**
+     * A validated entry contributes at most once to each code + scale, even for a
+     * transfer. Count openings and Trash too. For an edit, counting the old and
+     * new version is conservative. When the bound cannot prove safety, the store
+     * loads all rows for the exact checked calculation in validate().
+     */
+    internal fun boundedPosting(draft: Entry, existing: Long): Boolean {
+        fun safe(unit: MoneyUnit) = existing < Long.MAX_VALUE / unit.maximum
+        return safe(draft.unit) && draft.quotes.keys.all(::safe)
+    }
+
     fun save(p: Profile, draft: Entry): Profile {
         val old = if (draft.id.isEmpty()) null else requireNotNull(p.entries.find { it.id == draft.id })
         require(draft.revision == (old?.revision ?: 0L))

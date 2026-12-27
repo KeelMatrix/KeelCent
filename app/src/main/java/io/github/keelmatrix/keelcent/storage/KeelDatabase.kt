@@ -9,14 +9,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [IdentityRow::class, ActorRow::class, ProfileRow::class, MemberRow::class,
         AccountRow::class, CategoryRow::class, EntryRow::class, BudgetRow::class, FavoriteRow::class,
         Binding::class, LedgerEvent::class, ScheduleRow::class, SkipRow::class, PlanRow::class,
-        RestoreReceipt::class],
-    version = 7, exportSchema = true
+        RestoreReceipt::class, Download::class, DownloadRow::class, DownloadEvent::class],
+    version = 8, exportSchema = true
 )
 abstract class KeelDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
     abstract fun sync(): SyncDao
     abstract fun journal(): JournalDao
     abstract fun restores(): RestoreDao
+    internal abstract fun downloads(): DownloadDao
 
     companion object {
         @Volatile private var instance: KeelDatabase? = null
@@ -24,7 +25,7 @@ abstract class KeelDatabase : RoomDatabase() {
         fun open(context: Context, name: String): KeelDatabase =
             Room.databaseBuilder(context.applicationContext, KeelDatabase::class.java, name)
                 .addMigrations(chronologyIndex, multiCurrency, syncMigration, collaborationMigration,
-                    planningMigration, restoreMigration)
+                    planningMigration, restoreMigration, downloadMigration)
                 .build()
 
         private val chronologyIndex = object : Migration(1, 2) {
@@ -114,6 +115,23 @@ interface LedgerDao {
     @Query("SELECT * FROM entries WHERE profileId = :profileId ORDER BY localDay DESC, nanoOfDay DESC, id DESC")
     suspend fun entries(profileId: String): List<EntryRow>
     @Upsert suspend fun putEntry(value: EntryRow)
+    @Insert suspend fun insertEntry(value: EntryRow)
+    @Insert suspend fun appendLocal(event: LedgerEvent)
+
+    @Query("SELECT * FROM entries WHERE profileId=:profile AND id=:entry")
+    suspend fun entry(profile: String, entry: String): EntryRow?
+
+    @Query("""SELECT (SELECT COUNT(*) FROM entries WHERE profileId=:profile) +
+        (SELECT COUNT(*) FROM accounts WHERE profileId=:profile)""")
+    suspend fun postingCount(profile: String): Long
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM journal WHERE profileId=:profile AND entryId=:entry
+        AND actor=:uid AND beforeJson IS NULL AND generation>=0)""")
+    suspend fun createdBy(profile: String, entry: String, uid: String): Boolean
+
+    @Query("""SELECT e.* FROM entries e JOIN journal j ON j.profileId=e.profileId AND j.entryId=e.id
+        WHERE e.profileId=:profile AND j.eventId=:event AND j.generation!=-2 AND e.deletedAt IS NULL""")
+    suspend fun savedEntry(profile: String, event: String): EntryRow?
 
     @Query("SELECT * FROM budgets WHERE profileId = :profileId ORDER BY rowid")
     suspend fun budgets(profileId: String): List<BudgetRow>

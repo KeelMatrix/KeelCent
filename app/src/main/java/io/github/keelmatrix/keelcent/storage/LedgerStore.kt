@@ -14,14 +14,43 @@ import java.time.LocalTime
 class LedgerStore(private val db: KeelDatabase, private val uid: String? = null, private val label: String = "") : LedgerRepository {
     private val dao = db.ledger()
 
+    // A hint for this store's live collectors. No cached financial payload or grant.
+    private data class SaveHint(val profile: String, val revision: Long, val event: String)
+    @Volatile private var lastSave: SaveHint? = null
+
     private fun readable(binding: Binding?) =
         binding?.uid == uid && binding?.blocked != true &&
             (binding?.sharedOwner == null || binding.linked && Right.VIEW in binding.permissions())
 
-    private suspend fun scoped(p: Profile, binding: Binding?): Profile {
+    private suspend fun scoped(p: Profile, binding: Binding?, target: String? = null): Profile {
         if (binding?.sharedOwner == null) return p
+        val own = when {
+            target == null -> db.journal().own(p.id, binding.uid).toSet()
+            target.isNotEmpty() && dao.createdBy(p.id, target, binding.uid) -> setOf(target)
+            else -> emptySet()
+        }
         return p.copy(ownerUid = binding.sharedOwner, rights = binding.permissions(), payerId = binding.payerId,
-            recordedHere = db.journal().own(p.id, binding.uid).toSet())
+            recordedHere = own)
+    }
+
+    // Only patch the immediately preceding, validated observer snapshot. A coalesced
+    // invalidation, rollback, replaced receipt or edit from another writer falls back to Room.
+    private suspend fun afterSave(p: Profile, row: ProfileRow): Profile? {
+        val hint = lastSave ?: return null
+        if (hint.profile != row.id || hint.revision != row.audit.revision || p.revision != hint.revision - 1)
+            return null
+        val saved = dao.savedEntry(row.id, hint.event)?.domain(p.categories.associateBy { it.id }) ?: return null
+        val entries = ArrayList<Entry>(p.entries.size + 1)
+        entries.addAll(p.entries)
+        if (saved.revision > 1) {
+            val index = entries.indexOfFirst { it.id == saved.id }
+            if (index < 0 || entries[index].revision != saved.revision - 1) return null
+            entries.removeAt(index)
+        }
+        val position = entries.binarySearch(saved, newestFirst)
+        if (position >= 0) return null
+        entries.add(-position - 1, saved)
+        return p.copy(entries = entries, revision = row.audit.revision)
     }
 
     private suspend fun observed(p: Profile, binding: Binding?): Profile {
@@ -44,14 +73,13 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
                     val binding = db.sync().metadata(row.id)
                     if (!readable(binding)) return@mapNotNull null
                     val shared = binding?.takeIf { it.sharedOwner != null }
-                    val cached = previous[row.id]?.takeIf {
-                        it.revision == row.audit.revision && it.ownerUid == binding?.sharedOwner
-                    }
+                    val prior = previous[row.id]?.takeIf { it.ownerUid == binding?.sharedOwner }
+                    val cached = prior?.takeIf { it.revision == row.audit.revision }
                     // Acknowledgements can replace a creation receipt without a financial revision.
                     // Refresh attribution and grants without reloading unchanged financial rows.
                     if (cached != null && "journal" !in tables && (shared == null ||
                             cached.rights == shared.permissions() && cached.payerId == shared.payerId)) cached
-                    else observed(cached ?: dao.read(row).domain(), binding)
+                    else observed(cached ?: prior?.let { afterSave(it, row) } ?: dao.read(row).domain(), binding)
                 }
             }
             previous = next.associateBy { it.id }
@@ -106,11 +134,13 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
         return total
     }
 
-    private suspend fun journal(writes: List<EntryWrite>, actor: String, binding: Binding?) {
+    private suspend fun journal(writes: List<EntryWrite>, actor: String, binding: Binding?, savedRevision: Long? = null) {
         for ((before, entry) in writes) {
-            db.journal().add(LedgerEvent(newId(), entry.profileId, entry.id, uid ?: actor, label,
+            val event = LedgerEvent(newId(), entry.profileId, entry.id, uid ?: actor, label,
                 entry.audit.updatedAt, before?.fields()?.json(), entry.fields().json(),
-                if (binding?.linked == true) 0 else -1))
+                if (binding?.linked == true) 0 else -1)
+            dao.appendLocal(event)
+            if (savedRevision != null) lastSave = SaveHint(entry.profileId, savedRevision, event.eventId)
         }
     }
 
@@ -137,31 +167,50 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
         changeAt(expected, change, java.time.Instant.now())
 
     internal suspend fun changeAt(expected: Profile, change: Change, now: java.time.Instant) {
+        val command = if (change is Change.Save)
+            Change.Save(change.entry.copy(quotes = change.entry.quotes.toMap())) else change
         db.withTransaction {
             val rows = db.sync().visible(uid)
             val row = rows.single { it.id == expected.id }
             check(row.audit.revision == expected.revision) { "Stale profile revision" }
             val binding = db.sync().metadata(row.id)
             require(readable(binding))
-            val persisted = dao.read(row)
-            val profile = scoped(persisted.domain(), binding)
-            require(profile.can(change))
-            val next = profile.applyChange(change, now)
-            if (change is Change.Rename) require(rows.none { it.id != next.id && it.name.equals(next.name.en, true) })
+            val target = when (command) {
+                is Change.Save -> command.entry.id
+                is Change.Trash -> command.entry.id
+                else -> null
+            }
+            // Single-entry edits cannot affect any other row's validity except the
+            // aggregate limit. Never read prior amounts or permissions from the caller.
+            val persisted = if (target == null || command is Change.Save &&
+                !Finance.boundedPosting(command.entry, dao.postingCount(row.id))) dao.read(row)
+            else dao.read(row, if (target.isEmpty()) emptyList() else listOfNotNull(dao.entry(row.id, target)))
+            val profile = scoped(persisted.domain(), binding, target)
+            require(profile.can(command))
+            val next = profile.applyChange(command, now)
+            if (command is Change.Rename) require(rows.none { it.id != next.id && it.name.equals(next.name.en, true) })
             val actor = actor()
             val writes = Writer(dao, actor).persist(persisted, next)
-            val posting = change is Change.Save || change is Change.Trash || change is Change.Post
-            check(writes.size == if (posting) 1 else 0)
-            journal(writes, actor, binding)
+            check(writes.size == if (target != null || command is Change.Post) 1 else 0)
+            journal(writes, actor, binding, next.revision.takeIf { command is Change.Save })
         }
     }
 }
 
 private fun String.days() = if (isBlank()) emptySet() else split(',').map(String::toInt).toSet()
 
-internal suspend fun LedgerDao.read(row: ProfileRow) = Snapshot(
-    row, accounts(row.id), members(row.id), categories(row.id), entries(row.id), budgets(row.id), favorites(row.id),
+internal suspend fun LedgerDao.read(row: ProfileRow) = read(row, entries(row.id))
+
+private suspend fun LedgerDao.read(row: ProfileRow, postings: List<EntryRow>) = Snapshot(
+    row, accounts(row.id), members(row.id), categories(row.id), postings, budgets(row.id), favorites(row.id),
     plans(row.id), schedules(row.id), skips(row.id)
+)
+
+private fun EntryRow.domain(groups: Map<String, Category>) = Entry(
+    id, Kind.valueOf(kind), amount, categoryId?.let(groups::getValue) ?: Category.TRANSFER,
+    accountId, toAccountId, payerId, LocalDate.ofEpochDay(localDay), LocalName(note),
+    LocalTime.ofNanoOfDay(nanoOfDay), zone, audit.revision, MoneyUnit.valueOf(currency, scale),
+    Quote.decode(quotes), scheduleId, scheduledDay?.let(LocalDate::ofEpochDay)
 )
 
 internal class Snapshot(
@@ -175,14 +224,7 @@ internal class Snapshot(
             c.id to Category(c.id, Kind.valueOf(c.kind), LocalName(c.name, c.nameRu),
                 Symbol.valueOf(c.icon), Symbol.valueOf(c.tint), c.parentId, c.archivedAt != null)
         }
-        fun entry(e: EntryRow): Entry {
-            return Entry(e.id, Kind.valueOf(e.kind), e.amount,
-                e.categoryId?.let(groups::getValue) ?: Category.TRANSFER,
-                e.accountId, e.toAccountId, e.payerId, LocalDate.ofEpochDay(e.localDay),
-                LocalName(e.note), LocalTime.ofNanoOfDay(e.nanoOfDay), e.zone, e.audit.revision,
-                MoneyUnit.valueOf(e.currency, e.scale), Quote.decode(e.quotes), e.scheduleId,
-                e.scheduledDay?.let(LocalDate::ofEpochDay))
-        }
+        fun entry(e: EntryRow) = e.domain(groups)
         val (active, deleted) = entries.partition { it.audit.deletedAt == null }
         return Finance.validate(Profile(
             row.id, LocalName(row.name), MoneyUnit.valueOf(row.currency, row.scale),
@@ -305,7 +347,7 @@ private class Writer(private val dao: LedgerDao, private val actor: String) {
                     e.category.id.takeUnless { e.kind == Kind.TRANSFER }, e.accountId, e.toAccountId, e.memberId,
                     e.date.toEpochDay(), e.time.toNanoOfDay(), e.zone, e.note.en, audit(old?.audit, deleted),
                     e.unit.scale, Quote.encode(e.quotes), e.scheduleId, e.scheduledDate?.toEpochDay())
-                dao.putEntry(row)
+                if (old == null) dao.insertEntry(row) else dao.putEntry(row)
                 writes.add(EntryWrite(old, row))
             }
         }

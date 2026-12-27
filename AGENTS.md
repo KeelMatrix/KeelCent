@@ -176,6 +176,10 @@ Run dueOwner on debug and dueMember on debug2 concurrently. Each disconnects its
 
 #### Quality verification
 
+For the independent QA pass, see the [findings and evidence](docs/quality.md#independent-pre-production-qa). Production remains on hold. Leave physical devices disconnected unless a specific check needs one. Use `./gradlew :app:testDebugUnitTest --tests '*HostScreenTest' --tests '*BudgetSectionTest' --tests '*WorkspaceTest'` for local Compose semantics, calendar and visibility checks. The plain Robolectric activity uses isolated synthetic records. Never connect its fixtures to an authenticated workspace.
+
+Use `./gradlew :app:testDebugUnitTest --tests '*SyncTest.opposingArchives*' --tests '*SyncTest.collidingWalletNames*' --tests '*PortableStoreTest' --tests '*RateTest' --tests '*RecurrenceTest' --tests '*RecurringStoreTest'` for conflicting metadata, provider delays, overlapping rate tables and scheduled postings. `LedgerScaleTest` now prints IDLE_50K alongside the existing repository timings. Distinguish financial backup layout 7 from the installed Room schema. Changes to sync-only storage do not require a new backup format.
+
 Use only isolated fixtures. `ui/QualityScreensTest.kt` renders the synthetic screens and reports frame timings. `ui/FileScreenTest.kt` separates private test URIs from native dialog launch and cancellation. `portability/InterruptedRestoreTest.kt`, `portability/InterruptedBackupTest.kt` and `cloud/InterruptedSyncTest.kt` provide explicit stage and verify modes at an uncommitted receipt, before destination creation and after a simulated remote commit. See the [protocol](docs/quality.md). Never use the application database for fault injection.
 
 For a live export revocation check, use the two-account protocol with a unique `M9-validation-[0-9a-f]{16}` profile through acceptance. Keep the new member a viewer. Run `allowExport` on debug, `export` on debug2, `revokeExport` on debug, `refuseExport` on debug2 and `endExport` on debug. The final step removes the test membership. Preserve the owner profile. Keep file contents, identities, codes and private transfer files out of logs.

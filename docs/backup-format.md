@@ -10,7 +10,7 @@ A backup is a manual, offline snapshot of one authorized Room profile. This file
 | --- | --- |
 | `format` | Exact discriminator `keelcent.profile` |
 | `version` | Integer backup format version, initially 1 |
-| `schema` | Source Room schema version 7. The local restore receipt table itself is excluded. |
+| `schema` | Version 1 files use financial layout 7 even on Room 8. Local import receipts, staged pages, cursors and sync metadata are excluded. |
 | `createdAt` | UTC ISO 8601 instant, years 0001 through 9999 |
 | `counts` | Exact array lengths for every records section, including tombstones and all retained events |
 | `records` | The ordered tables listed below, with one object per financial record |

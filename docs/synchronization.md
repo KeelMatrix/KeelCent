@@ -21,6 +21,12 @@ Version 0.8.1 keeps [Room](ledger.md) authoritative. Firestore format 3, the aut
 
 A long transfer needs space for staged rows and history alongside the old and new local state, SQLite's journal and indexes. Keep the app installed and do not clear its data. Storage failure or a bad payload cannot partially replace an accepted ledger. Recover storage or correct the source and retry. If the original first uploader is lost before completion, the incomplete cloud copy is insufficient for recovery. Restore an independent verified backup instead.
 
+## Conflicts between otherwise valid edits
+
+Archiving different wallets can leave no active account in the merged profile. The same issue can affect the last active root categories of an income or expense group. KeelCent presents the competing archives together. Unrelated postings remain separate from that decision.
+
+Two devices can create distinct accounts, payers or sibling categories with matching names. Selecting one version could lose a new reference. The conflict dialog identifies the two records instead. Rename one from Settings, then synchronize again. Ask an authorized member to rename the other record if necessary. If more than one pair conflicts, resolve each in turn. The original identifiers and pending edits remain intact.
+
 ## Writes and retries
 
 * The writer freezes one local revision and orders its dependencies. An initial owner upload uses at most four fresh ordinary postings when creating a ledger, then five per continuation batch. Existing ordinary, generated and skip paths retain limits of three, two and four respectively. Metadata is bounded to 64 rows. The profile and header still advance in every commit. The same entry cannot consume two revisions in a single batch.

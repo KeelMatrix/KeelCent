@@ -2,6 +2,45 @@
 
 **Decision:** the initial download can now span capacity resets. Controlled testing can continue on Spark. Production remains on hold. This review supersedes the large-download assessment in the historical 0.8.0 section below.
 
+## Independent pre-production QA
+
+This review starts from the 0.8.1 revision `cefcddc`. It keeps the development version and application IDs unchanged. Production, private release signing and distribution remain on hold.
+
+### Findings and decisions
+
+| Risk | Reproduction and cause | Correction |
+| --- | --- | --- |
+| High · independent edits in an archive conflict | Two offline installations archived opposite wallets and opposite income categories. Both snapshots were valid separately. Together they left no active record of each required kind. The fallback offered unrelated expenses for replacement, and the local choice could fail validation. | Resolve the competing archives as a group. Both decisions retain the independent posting, its single receipt and the expected balance after restart. |
+| High · different records with matching names | Two devices created `Cash` and `CASH` under different IDs, followed by an independent expense and an expense in the new wallet. Choosing a whole version could discard valid local edits. | Preserve both IDs and all queued work. The localized dialog identifies the two records. Require an explicit rename and retry in place of either unsafe choice. The validator also covers payer names and bilingual category names within their sibling group. No automatic rename. |
+| High · shared file release after a grant change | A provider delayed opening the destination while the local copy of an export grant changed. A successful earlier check did not protect that interval. | Compare the current Room authorization and generation against the verified grant immediately after open. Check again between blocks after each elapsed second. The controlled provider received zero bytes after either revocation or grant replacement. No extra server checks. |
+| Medium · stale historical rate suggestion | A complete request range could hide an observation published later in an overlapping cache. | Compare eligible observation days and retrieval times. Use one whole daily table per cross. No new network requests or changes to financial history. |
+| Medium · masked empty workspace | The last active profile can move to Trash while a conflict remains reviewable. Onboarding was outside the privacy provider and inherited its unmasked default. | Apply the same mask and reporting day to the entire app, including the first-profile screen and cloud controls. Identified by code review. The exact deleted-profile conflict path has no device-level reproduction. |
+| Defense in depth · recurring previews | The domain preview accepted a snapshot without VIEW even though the normal workspace filters revoked profiles. | Enforce VIEW in the schedule query. Read-only members retain preview access. No unauthorized live access was observed. |
+| Low · restore suggestions and recovery copies | Unicode case matching in restore suggestions differed from final confirmation. Truncation of an owner recovery name could split a surrogate pair. | Use the same case-insensitive comparison for suggestions and confirmation, and truncate recovery labels at a complete character boundary. |
+| Low · custom budget editor | The suggested end date could extend into year 10000 outside the picker range. Amount edits also recomputed the same budget results on each keystroke. | Cap only the suggested end at 9999-12-31 and reuse results for unchanged profile and start date. Existing plan dates stay intact. |
+| Performance · idle recurring checks | Each foreground minute tick on a scheduled ledger loaded and validated unrelated manual history even when no posting was due. | Read eligible references, scheduled entries including Trash and skips first. If due, fully validate the ledger inside the same writer transaction. |
+
+### Evidence and boundaries
+
+Seven focused regressions failed against the unmodified sources in a separate local checkout. They cover both archive decisions, wallet name collisions, two cache cases, a missing preview grant and delayed provider opening. The wallet replay checked the conflict keys without requiring the new dialog flag. The file replay exercised the existing save API with a delayed provider. The subsequent checks also cover name suggestions, calendar boundaries and Compose screens.
+
+The extended `LedgerScaleTest` used 50,000 manual transactions, four audited saves and one future monthly schedule. After one warm-up, idle checks took 888, 917 and 900 ms before the optimization and 23, 24 and 24 ms afterward. The median fell from **900 ms to 24 ms** on this host. No profile revision, balance or receipt changed during the checks. The check still visits scheduled postings. SQLite also has to locate the matching rows. These timings describe the host JVM only. They do not measure battery use or handset latency.
+
+The first revision of the file check exposed a portability error when a host disallowed removing a file while its streams were open. A single private channel now requests [deletion on close](https://developer.android.com/reference/java/nio/file/StandardOpenOption#DELETE_ON_CLOSE) and attempts early unlink and final cleanup. An external provider can leave an empty or partial file. Local grant checks cannot recall bytes already released or know about a remote change before it arrives.
+
+The review kept Room schema 8, sync format 3, backup version 1 with financial layout 7, existing dependencies, signing configuration, indexes and rules. All data used was synthetic. No handset connection, live Firebase operations or production changes were needed. Local UI checks exercise Compose layout and accessibility semantics. They cannot establish visual fidelity, keyboard behavior, actual document providers or physical-device performance. Prior device results below belong to earlier revisions.
+
+### Coverage
+
+All 220 host cases passed per variant with no skips. Android lint reported zero errors per variant. Its two update notices concern the Gradle wrapper and Compose BOM. Both remain pinned to avoid changing build tools or UI dependencies during the corrective review. The resource check found matching English and Russian keys across 731 strings. No remaining critical defect was reproduced in this pass. Keep the production hold until the outstanding operational checks are reviewed.
+
+Both development APKs built with version 0.8.1 (code 10) and matched the expected development certificate. Local package checks verified both application IDs, the launcher, minimum API 29, target API 37 and the absence of broad storage permissions. No installation or connection to a phone was performed.
+
+* The 32 host suites include 68 domain tests, 25 storage tests, 10 rate tests, 55 cloud tests, 29 file tests and 33 UI tests per build. The same cases run in each development variant. Coverage includes populated migrations from Room schemas 1 through 7, exact arithmetic and filters, recurring catch-up, recovery of 50,000 transactions across simulated quota resets, export and restoration.
+* The local Firestore emulator exercised 28 authorization tests, including membership, invitations, revocation, read isolation, rejected writes and immutable receipts.
+* `HostScreenTest` mounts a real Compose tree on a plain Robolectric activity with synthetic data. It runs Home, populated, empty and masked History, transaction entry, budgets, Reports, masked Reports and restricted Settings at 320 dp. It checks English at standard font size and Russian at 140% in both light and dark themes. It activates all five report tabs via accessibility actions and verifies the selected state. History and Reports use their synchronous fixture paths. It checks semantics and does not compare screenshots.
+* To reproduce the archive issue manually, use two synthetic wallets on two installations. Take both offline, archive opposite wallets, then add a separate expense on one installation. Reconnect and review the conflict. Either decision must leave an active wallet and the expense. For a name collision, independently create matching wallet names. Rename one when prompted and synchronize again. Check that each posting retains its original wallet.
+
 ## Milestone 9.1
 
 Room schema 8 adds a durable checkpoint per user and profile, isolated financial and history pages, and a table for small upload acknowledgements. Existing ledgers and pending changes survive the upgrade. [Synchronization and recovery](synchronization.md) describes activation, quota controls, status, the emulator checks and the capacity model.

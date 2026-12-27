@@ -124,6 +124,16 @@ class RecurrenceTest {
     }
 
     @Test
+    fun previewRequiresViewButDoesNotRequireGenerationRights() {
+        val member = create().copy(ownerUid = "owner", rights = setOf(Right.VIEW))
+        assertTrue(member.upcoming(january).isNotEmpty())
+        assertTrue(member.due(january).isEmpty())
+        val revoked = member.copy(rights = emptySet())
+        assertTrue(revoked.upcoming(january).isEmpty())
+        assertTrue(revoked.due(january).isEmpty())
+    }
+
+    @Test
     fun noStaleEstimatesAndNoUnauthorizedOrArchivedGeneration() {
         val estimate = Quote(750L, "1.2", Quote.FRANKFURTER, anchor)
         val profile = create(monthly.copy(template = draft.copy(quotes = mapOf(MoneyUnit.USD to estimate))))

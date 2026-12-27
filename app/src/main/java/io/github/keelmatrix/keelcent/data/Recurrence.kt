@@ -140,7 +140,7 @@ private fun Profile.usedDates(): Map<String, Set<LocalDate>> {
 private data class Slot(val schedule: Schedule, val date: LocalDate, val at: Instant)
 
 private fun Profile.slots(now: Instant, limit: Int?, dueOnly: Boolean): List<Slot> {
-    if (deleted || schedules.isEmpty()) return emptyList()
+    if (deleted || Right.VIEW !in rights || schedules.isEmpty()) return emptyList()
     val used = usedDates()
     val slots = schedules.flatMap { schedule ->
         if (!schedule.availableIn(this)) return@flatMap emptyList()

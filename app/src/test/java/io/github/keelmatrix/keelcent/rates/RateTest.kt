@@ -168,6 +168,44 @@ class RateTest {
         assertEquals(2, requests)
     }
 
+    @Test fun completedWindowDoesNotHideLatePublicationFromTheNextWeeksCache() = runBlocking {
+        val dir = storage.newFolder()
+        var today = sunday
+        val thursday = friday.minusDays(1)
+        var requests = 0
+        val provider = RateProvider { _, _ ->
+            requests++
+            if (today == sunday) header + "$thursday,USD,KZT,450" else table
+        }
+        fun open() = RateRepository(dir, provider, { today.toEpochDay() * 86_400_000L }, { today })
+        val saved = open().snapshot(friday, true)!!.quote(100, usd, kzt)!!
+        assertEquals(thursday, saved.effectiveDate)
+        today = monday
+        open().snapshot(monday, true)
+        val history = open().snapshot(friday, false)!!
+        assertEquals(friday, history.latest)
+        assertEquals(monday.toEpochDay() * 86_400_000L, history.fetchedAt)
+        assertEquals(50_001L, history.quote(100, usd, kzt)?.amount)
+        assertEquals(45_000L, saved.amount)
+        assertEquals(2, requests)
+    }
+
+    @Test fun newerObservationReplacesWholeDayWithoutMixingCrossRates() = runBlocking {
+        val dir = storage.newFolder()
+        var today = sunday
+        val provider = RateProvider { _, _ ->
+            if (today == sunday) header + "$friday,USD,KZT,450\n$friday,USD,GBP,0.75"
+            else header + "$friday,USD,KZT,525\n$monday,USD,KZT,550"
+        }
+        fun open() = RateRepository(dir, provider, { today.toEpochDay() * 86_400_000L }, { today })
+        open().snapshot(friday, true)
+        today = monday
+        open().snapshot(monday, true)
+        val history = open().snapshot(friday, false)!!
+        assertEquals(52_500L, history.quote(100, usd, kzt)?.amount)
+        assertNull(history.quote(100, MoneyUnit.GBP, kzt))
+    }
+
     @Test fun partialDownloadAndMissingWeekDoNotInventADailyQuote() = runBlocking {
         val dir = storage.newFolder()
         val source = RateProvider { _, _ -> throw IOException("offline") }

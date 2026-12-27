@@ -113,7 +113,7 @@ internal class RateRepository(
                 val week = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
                 val end = minOf(week.plusDays(6), currentDay)
                 val time = now()
-                val cached = read(week)
+                var cached = read(week)
                 val age = time - (cached?.fetchedAt ?: 0L)
                 val fresh = cached != null && cached.end >= date && age >= 0 &&
                     (age < interval().coerceAtLeast(1) * HOUR || date < currentDay.minusDays(7))
@@ -126,7 +126,8 @@ internal class RateRepository(
                         val rows = parseTable(csv, start, end)
                         save(week, end, time, csv)
                         failures.remove(week)
-                        return@withLock RateSnapshot(date, time, rows)
+                        failed = false
+                        cached = Week(end, time, rows)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -134,19 +135,20 @@ internal class RateRepository(
                         failed = true
                     }
                 }
-                // A partial download from early in the week must not hide the actual day
-                // already cached in next week's lookback. Never use future observations.
-                val fallback = if (cached != null && cached.end >= date) cached else {
-                    val sources = listOfNotNull(cached, read(week.plusWeeks(1)), read(week.minusWeeks(1)))
-                    // Keep previous days for pairs missing on the latest day. Replace a day
-                    // as a whole, never construct a cross from two separate observations.
-                    val days = sources.sortedBy { it.fetchedAt }.flatMap { it.rows.keys.map { d -> d to it } }
-                        .filter { it.first in date.minusDays(7)..date }.toMap()
-                    val latest = days.keys.maxOrNull()
-                    if (latest == null) sources.firstOrNull() else Week(latest, days.getValue(latest).fetchedAt,
-                        days.mapValues { (day, source) -> source.rows.getValue(day) })
+                // The requested end date says nothing about which observations were published.
+                // An adjacent week's lookback may contain a later publication or correction.
+                // Keep each daily table intact so a cross always uses one provider observation.
+                val sources = listOfNotNull(cached, read(week.plusWeeks(1)), read(week.minusWeeks(1)))
+                val days = mutableMapOf<LocalDate, Week>()
+                val eligible = date.minusDays(7)..date
+                for (source in sources) for (day in source.rows.keys) {
+                    if (day !in eligible) continue
+                    val prior = days[day]
+                    if (prior == null || source.fetchedAt > prior.fetchedAt) days[day] = source
                 }
-                fallback?.let { RateSnapshot(date, it.fetchedAt, it.rows, failed) }
+                val latest = days.keys.maxOrNull()?.let { days.getValue(it) } ?: sources.firstOrNull()
+                latest?.let { RateSnapshot(date, it.fetchedAt,
+                    days.mapValues { (day, source) -> source.rows.getValue(day) }, failed) }
             }
         }
 

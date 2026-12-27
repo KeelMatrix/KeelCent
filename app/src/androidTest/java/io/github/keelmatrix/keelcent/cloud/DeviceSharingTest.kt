@@ -466,8 +466,32 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
     }
 
     /** Fetch the one known header, never a collection of unrelated profiles. */
-    private fun scoped(source: Remote, owner: String): SyncEngine {
-        val remote = object : Remote by source {
+    private fun scoped(source: PagedRemote, owner: String): SyncEngine {
+        val remote = object : PagedRemote by source {
+            override suspend fun head(id: String): Head? {
+                require(id == pid)
+                return source.head(id)
+            }
+
+            override suspend fun rowPage(id: String, head: Head, since: Long, after: Cursor?, limit: Int): Page<Records> {
+                require(id == pid)
+                // Exercise real generation ties on a tiny fixture without large live traffic.
+                return source.rowPage(id, head, since, after, minOf(6, limit)).also { page ->
+                    page.items["profiles_$pid"]?.let { check(it["name"] == fixture) }
+                }
+            }
+
+            override suspend fun eventPage(id: String, since: Long, through: Long, after: Cursor?, limit: Int):
+                Page<List<LedgerEvent>> {
+                require(id == pid)
+                return source.eventPage(id, since, through, after, minOf(6, limit))
+            }
+
+            override suspend fun pushFresh(id: String, base: Long, operation: String, count: Int, changes: Records): Head {
+                require(id == pid && changes.getValue("profiles_$pid")["name"] == fixture)
+                return source.pushFresh(id, base, operation, count, changes)
+            }
+
             override suspend fun heads(): Map<String, Head> {
                 check(auth.currentUser?.uid == uid)
                 val doc = firestore.document("users/$owner/ledgers/$pid").get(Source.SERVER).await()

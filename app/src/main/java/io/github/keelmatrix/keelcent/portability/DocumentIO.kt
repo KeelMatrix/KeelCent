@@ -17,7 +17,10 @@ import java.util.UUID
 import kotlinx.coroutines.*
 
 /** Only a URI returned by the system picker receives data. No filesystem path comes from the caller. */
-internal class DocumentIO(private val resolver: ContentResolver, private val cache: File) {
+internal class DocumentIO(
+    private val resolver: ContentResolver, private val cache: File,
+    private val elapsedMs: () -> Long = SystemClock::elapsedRealtime
+) {
     private fun document(uri: Uri): Uri {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank())
         return uri
@@ -53,10 +56,16 @@ internal class DocumentIO(private val resolver: ContentResolver, private val cac
                 val grant = store.authorize()
                 ensureActive()
                 if (!active()) throw FileBlocked(FileState.DENIED)
+                val authorizedAt = elapsedMs()
                 val destination = resolver.openOutputStream(uri, "wt") ?: throw IOException()
                 destination.use { stream ->
+                    ensureActive()
+                    if (!active()) throw FileBlocked(FileState.DENIED)
                     store.checkRelease(grant)
-                    var checked = SystemClock.elapsedRealtime()
+                    // A slow destination can outlive the grant while its listener is offline.
+                    // Reconfirm once before first release. Normal opens incur no extra reads.
+                    if (grant != null && elapsedMs() - authorizedAt >= 1_000L) store.confirmGrant(grant)
+                    var checked = elapsedMs()
                     val block = ByteArray(64 * 1024)
                     while (true) {
                         ensureActive()
@@ -64,9 +73,9 @@ internal class DocumentIO(private val resolver: ContentResolver, private val cac
                         store.requireActive()
                         val count = input.read(block)
                         if (count == -1) break
-                        if (grant != null && SystemClock.elapsedRealtime() - checked >= 1_000L) {
+                        if (grant != null && elapsedMs() - checked >= 1_000L) {
                             store.checkRelease(grant)
-                            checked = SystemClock.elapsedRealtime()
+                            checked = elapsedMs()
                         }
                         stream.write(block, 0, count)
                     }

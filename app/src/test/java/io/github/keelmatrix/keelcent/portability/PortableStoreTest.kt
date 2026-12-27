@@ -2,6 +2,7 @@ package io.github.keelmatrix.keelcent.portability
 
 import android.content.Intent
 import android.net.Uri
+import androidx.room.withTransaction
 import io.github.keelmatrix.keelcent.cloud.Right
 import io.github.keelmatrix.keelcent.data.*
 import io.github.keelmatrix.keelcent.storage.Binding
@@ -234,7 +235,7 @@ class PortableStoreTest {
     @Test fun membershipChangeWhileProviderOpensStopsReleaseBeforeFirstByte() = runBlocking(Dispatchers.IO) {
         val (p, grant) = shared()
         val cache = File(app.cacheDir, "provider-delay").apply { mkdirs() }
-        val io = DocumentIO(app.contentResolver, cache)
+        val io = DocumentIO(app.contentResolver, cache) { 0L }
         val bytes = ByteArrayOutputStream()
         var checks = 0
         val store = PortableStore(db, viewer, p, { true }) { checks++; true }
@@ -257,7 +258,127 @@ class PortableStoreTest {
         resolver.registerOutputStreamSupplier(target) { bytes }
         io.save(target, store, filter, ExportFormat.JSON) { true }
         assertEquals(1, JSONObject(bytes.toString("UTF-8")).getInt("count"))
-        assertEquals(6, checks) // two server checks per file, even for the slow-provider path
+        assertEquals(6, checks) // local denial takes precedence, and a fast open needs no extra network check
+    }
+
+    @Test fun delayedOpenRechecksTheOriginalServerGrantEvenWhenRoomLooksCurrent() = runBlocking(Dispatchers.IO) {
+        val (p, grant) = shared()
+        val cache = File(app.cacheDir, "slow-provider").apply { mkdirs() }
+        var now = 0L
+        val io = DocumentIO(app.contentResolver, cache) { now }
+
+        suspend fun attempt(wait: Long, decision: FileState?, current: Binding?, format: ExportFormat?) {
+            val bytes = ByteArrayOutputStream()
+            var checks = 0
+            var opened = false
+            val store = PortableStore(db, viewer, p, { true }) { checked ->
+                checks++
+                assertEquals(grant, checked)
+                when {
+                    !opened -> true
+                    current == null -> throw IOException()
+                    else -> current == checked
+                }
+            }
+            shadowOf(app.contentResolver).registerOutputStreamSupplier(target) {
+                opened = true
+                now += wait
+                bytes
+            }
+            suspend fun save() = io.save(target, store, filter, format) { true }
+            if (decision == null) {
+                save()
+                assertTrue(bytes.size() > 0)
+            } else {
+                blocked(decision) { save() }
+                assertEquals(0, bytes.size())
+            }
+            assertEquals(if (wait >= 1_000L) 3 else 2, checks)
+            assertTrue(cache.listFiles()!!.isEmpty())
+        }
+
+        attempt(999L, null, grant, ExportFormat.JSON)
+        attempt(1_000L, null, grant, null)
+        attempt(1_000L, FileState.DENIED, grant.copy(rights = "VIEW"), ExportFormat.JSON)
+        attempt(30_000L, FileState.DENIED, grant.copy(grantVersion = 8L), null)
+        attempt(1_500L, FileState.DENIED, grant.copy(generation = 8L), ExportFormat.CSV_COMMA)
+        attempt(1_500L, FileState.INCOMPLETE, null, ExportFormat.CSV_SEMICOLON)
+    }
+
+    @Test fun accountSwitchCancellationAndWriteFailureLeaveNoPrivateStaging() = runBlocking(Dispatchers.IO) {
+        val (p, _) = shared()
+        val cache = File(app.cacheDir, "provider-failure").apply { mkdirs() }
+        var now = 0L
+        val io = DocumentIO(app.contentResolver, cache) { now }
+        val bytes = ByteArrayOutputStream()
+        var uid = viewer
+        var checks = 0
+        val store = PortableStore(db, viewer, p, { uid == viewer }) { checks++; true }
+        val resolver = shadowOf(app.contentResolver)
+        resolver.registerOutputStreamSupplier(target) {
+            uid = "another-user"
+            now += 5_000L
+            bytes
+        }
+        blocked(FileState.DENIED) { io.save(target, store, filter, ExportFormat.JSON) { true } }
+        assertEquals(2, checks)
+
+        uid = viewer
+        var opened = false
+        val cancelled = PortableStore(db, viewer, p, { true }) {
+            if (opened) throw CancellationException("cancelled")
+            true
+        }
+        resolver.registerOutputStreamSupplier(target) { now += 2_000L; opened = true; bytes }
+        try {
+            io.save(target, cancelled, filter, ExportFormat.JSON) { true }
+            fail("Cancellation must propagate")
+        } catch (_: CancellationException) {
+            assertEquals(0, bytes.size())
+        }
+
+        var closed = false
+        resolver.registerOutputStreamSupplier(target) {
+            object : java.io.OutputStream() {
+                override fun write(value: Int) { throw IOException("provider failed") }
+                override fun close() { closed = true }
+            }
+        }
+        try {
+            io.save(target, store, filter, ExportFormat.JSON) { true }
+            fail("Provider failure must propagate")
+        } catch (_: IOException) {
+            assertTrue(closed)
+        }
+        assertTrue(cache.listFiles()!!.isEmpty())
+    }
+
+    @Test fun longCopyStopsAfterObservedRevocationWithoutPollingFirestore() = runBlocking(Dispatchers.IO) {
+        val (profile, _) = shared()
+        db.withTransaction {
+            val sample = db.ledger().entries(profile.id).single()
+            repeat(180) { i ->
+                db.ledger().putEntry(sample.copy(id = UUID(0L, i.toLong()).toString(), note = "X".repeat(500)))
+            }
+        }
+        val p = LedgerStore(db, viewer).profiles.first().single()
+        val cache = File(app.cacheDir, "long-copy").apply { mkdirs() }
+        var now = 0L
+        val io = DocumentIO(app.contentResolver, cache) { now }
+        var checks = 0
+        val store = PortableStore(db, viewer, p, { true }) { checks++; true }
+        val written = object : ByteArrayOutputStream() {
+            override fun write(data: ByteArray, offset: Int, count: Int) {
+                super.write(data, offset, count)
+                now += 1_000L
+                runBlocking { db.sync().block(viewer, owner, p.id) }
+            }
+        }
+        shadowOf(app.contentResolver).registerOutputStreamSupplier(target) { written }
+        blocked(FileState.DENIED) { io.save(target, store, filter, ExportFormat.JSON) { true } }
+        assertEquals(2, checks)
+        assertTrue(written.size() in 1..65_536) // the first accepted block cannot be recalled
+        assertTrue(cache.listFiles()!!.isEmpty())
     }
 
     @Suppress("DEPRECATION")

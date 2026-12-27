@@ -64,6 +64,13 @@ internal class PortableStore(
         val link = db.withTransaction { authorizeLocal() }
         if (!member) return null
         val grant = checkNotNull(link)
+        confirmGrant(grant)
+        return grant
+    }
+
+    /** Reuse the exact grant checked before the provider opened, even if Room has not
+     * received a revocation or a newer grant yet. Never hold a Room transaction on the network. */
+    suspend fun confirmGrant(grant: Binding) {
         val confirmed = try {
             verify(grant)
         } catch (cancelled: CancellationException) {
@@ -73,7 +80,6 @@ internal class PortableStore(
         }
         if (!confirmed) throw FileBlocked(FileState.DENIED)
         checkRelease(grant)
-        return grant
     }
 
     /** A document provider may block while opening. Recheck Room without another server read. */

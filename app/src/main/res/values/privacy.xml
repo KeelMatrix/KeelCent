@@ -1,0 +1,19 @@
+<resources>
+    <string name="privacy_policy">Privacy policy</string>
+    <string name="privacy_device">On this device</string>
+    <string name="privacy_device_details">KeelCent stores financial records and preferences locally. You can use local profiles without signing in. Protect this device with a screen lock. KeelCent does not sell your data, use it for advertising or include Google Analytics or Crashlytics.</string>
+    <string name="privacy_google">Optional Google sign-in</string>
+    <string name="privacy_google_details">Google shares your account ID, verified email and basic profile with Firebase Authentication. KeelCent uses your identity to keep you signed in, separate workspaces and check permissions. The Firebase SDK stores session tokens on this device. Google may process IP addresses, app and SDK details internationally to operate and protect its services.</string>
+    <string name="privacy_cloud">Cloud synchronization</string>
+    <string name="privacy_cloud_details">Signing in does not upload local profiles. Linking a profile sends accounts, balances, transactions, notes, payer names, budgets, schedules, archives and Trash to Google Cloud Firestore. Linked profiles sync changes and history across authorized devices. Offline copies remain on those devices. The Firebase project operator can administer the stored data.</string>
+    <string name="privacy_sharing">Members and invitations</string>
+    <string name="privacy_sharing_details">Firestore stores member IDs, emails, permissions and invitation records. KeelCent binds each code to an email address. You send the invitation yourself. Members can see financial records and activity, including recorder labels that may contain email addresses. Removing access takes effect offline when the device reconnects.</string>
+    <string name="privacy_rates">Exchange rates</string>
+    <string name="privacy_rates_details">Automatic and manual rate requests send a date range to Frankfurter. The service can see your IP address. Requests omit financial records and account details. To stop automatic requests, select manual updates in Exchange rates.</string>
+    <string name="privacy_files">Exports and backups</string>
+    <string name="privacy_files_details">Files contain readable financial and personal information. The storage provider or recipient you choose can keep a copy. KeelCent cannot recall it. Store backups securely.</string>
+    <string name="privacy_retention">Retention and deletion</string>
+    <string name="privacy_retention_details">Signing out hides account data on this device. It does not erase it. Records, history, Trash and expired invitation records have no automatic deletion deadline in KeelCent. Clearing app storage erases local copies, including unsynced changes, but leaves cloud data and exported files intact.</string>
+    <string name="privacy_contact">Questions and requests</string>
+    <string name="privacy_contact_details">For access, correction or deletion of cloud data or your Firebase account, contact the person who supplied this private build or invited you. Ask them to reach the project operator. Shared transaction history may need to be retained for other members. Never send a password or backup with your request.</string>
+</resources>

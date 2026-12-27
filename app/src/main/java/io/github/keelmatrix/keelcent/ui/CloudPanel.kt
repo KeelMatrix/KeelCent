@@ -14,12 +14,14 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +51,7 @@ fun CloudPanel(model: KeelViewModel, compact: Boolean = false, hideEmail: Boolea
     if (!compact) ManagementSection(R.string.cl_title)
     if (!status.enabled) {
         ManagementHint(stringResource(R.string.cl_unavailable))
+        PrivacyPolicyLink()
         return
     }
     if (!compact && status.loginFailed) {
@@ -71,6 +74,7 @@ fun CloudPanel(model: KeelViewModel, compact: Boolean = false, hideEmail: Boolea
             Text(stringResource(if (status.signingIn) R.string.cl_signing_in else R.string.cl_google))
         }
         ManagementHint(stringResource(R.string.cl_local_notice), Modifier.padding(top = 8.dp))
+        PrivacyPolicyLink()
         return
     }
 
@@ -164,6 +168,38 @@ fun CloudPanel(model: KeelViewModel, compact: Boolean = false, hideEmail: Boolea
             }
         }
     }
+    if (!compact) PrivacyPolicyLink()
+}
+
+@Composable
+private fun PrivacyPolicyLink() {
+    var open by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(stringResource(R.string.privacy_policy))
+    }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(stringResource(R.string.privacy_policy)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrivacySection(R.string.privacy_device, R.string.privacy_device_details)
+                PrivacySection(R.string.privacy_google, R.string.privacy_google_details)
+                PrivacySection(R.string.privacy_cloud, R.string.privacy_cloud_details)
+                PrivacySection(R.string.privacy_sharing, R.string.privacy_sharing_details)
+                PrivacySection(R.string.privacy_rates, R.string.privacy_rates_details)
+                PrivacySection(R.string.privacy_files, R.string.privacy_files_details)
+                PrivacySection(R.string.privacy_retention, R.string.privacy_retention_details)
+                PrivacySection(R.string.privacy_contact, R.string.privacy_contact_details)
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.close)) } }
+    )
+}
+
+@Composable
+private fun PrivacySection(title: Int, body: Int) {
+    Text(stringResource(title), modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+    Text(stringResource(body), style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable

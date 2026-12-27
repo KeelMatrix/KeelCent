@@ -66,7 +66,8 @@ internal fun FileCenter(model: KeelViewModel, files: DataFiles) {
     val cloud = model.cloud
     LaunchedEffect(cloud, model.current?.revision) { files.refresh() }
     Dialog(onDismissRequest = { files.back(model::closeFiles) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        FileContent(files, model.current, cloud.failed || cloud.offline || cloud.paused || cloud.syncing,
+        FileContent(files, model.current, cloud.failed || cloud.offline || cloud.paused || cloud.syncing ||
+            cloud.retryAt != null,
             close = model::closeFiles,
             save = { files.chooseDestination { save.launch(it) } },
             open = {

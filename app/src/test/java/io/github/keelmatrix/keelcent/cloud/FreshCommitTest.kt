@@ -1,5 +1,6 @@
 package io.github.keelmatrix.keelcent.cloud
 
+import io.github.keelmatrix.keelcent.storage.Binding
 import io.github.keelmatrix.keelcent.storage.LedgerEvent
 import io.github.keelmatrix.keelcent.storage.fields
 import io.github.keelmatrix.keelcent.storage.json
@@ -30,6 +31,25 @@ class FreshCommitTest {
             assertEquals(witness.copy(eventId = "operation_${event.entryId}", entryId = event.entryId,
                 afterJson = event.afterJson), event)
         }
+    }
+
+    @Test fun freshUploadUsesOnlyTestedOwnerBatchSizes() {
+        val records = linkedMapOf<String, Fields>("profiles_p" to mapOf("id" to "p"))
+        repeat(18) { records["accounts_$it"] = mapOf("id" to it.toString()) }
+        repeat(50_000) { records["entries_$it"] = mapOf("id" to it.toString(), "amount" to 125L) }
+        val plan = UploadPlan(Binding("p", "actor", true), records, emptyList(), true, 1L, paged = true)
+        var commits = 0
+        var writes = 0
+        do {
+            val batch = plan.next()
+            val count = batch.changes.keys.count { it.startsWith("entries_") }
+            assertEquals(true, batch.fresh)
+            assertEquals(if (commits == 0) 4 else if (batch.attemptedRevision > 0L) 1 else 5, count)
+            writes += batch.changes.size + 1 + count
+            commits++
+        } while (batch.attemptedRevision <= 0)
+        assertEquals(10_001, commits)
+        assertEquals(120_020, writes)
     }
 
     @Test fun anUnrelatedReceiptCannotAcknowledgeSiblings() {

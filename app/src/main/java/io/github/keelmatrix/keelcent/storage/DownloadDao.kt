@@ -67,6 +67,9 @@ internal interface DownloadDao {
 
 internal val downloadMigration = object : Migration(7, 8) {
     override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE binding_deltas (
+            profileId TEXT NOT NULL, generation INTEGER NOT NULL, stamps TEXT NOT NULL,
+            PRIMARY KEY(profileId,generation), FOREIGN KEY(profileId) REFERENCES bindings(profileId) ON DELETE CASCADE)""")
         db.execSQL("""CREATE TABLE downloads (
             uid TEXT NOT NULL, profileId TEXT NOT NULL, owner TEXT NOT NULL, grantVersion INTEGER NOT NULL,
             since INTEGER NOT NULL, historySince INTEGER NOT NULL, target INTEGER NOT NULL, operation TEXT NOT NULL,

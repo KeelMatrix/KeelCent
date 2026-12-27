@@ -30,6 +30,10 @@ data class Binding(
     @ColumnInfo(defaultValue = "0") val grantVersion: Long = 0
 )
 
+@Entity(tableName = "binding_deltas", primaryKeys = ["profileId", "generation"],
+    foreignKeys = [ForeignKey(Binding::class, ["profileId"], ["profileId"], onDelete = ForeignKey.CASCADE)])
+internal data class BindingDelta(val profileId: String, val generation: Long, val stamps: String)
+
 data class Checkpoint(@Embedded val binding: Binding, val revision: Long)
 
 // Two full fingerprint sets can each exceed Android's cursor window. Most observers
@@ -67,6 +71,7 @@ interface SyncDao {
             baseline.append(block.baseline)
             attempt.append(block.attempt)
         } while (block.baseline.length == size || block.attempt.length == size)
+        for (delta in deltas(id)) baseline.append('\n').append(delta)
         return header.copy(stamps = baseline.toString(), attemptedStamps = attempt.toString())
     }
 
@@ -74,14 +79,36 @@ interface SyncDao {
         attemptedStamps=:delta, attemptedEvents=:events WHERE profileId=:id""")
     suspend fun beginAttempt(id: String, token: String, revision: Long, delta: String, events: String)
 
-    // Append small intermediate batches in SQLite. Compact once after the final receipt.
+    // Avoid rewriting a growing multi-megabyte string for every four or five postings.
+    @Query("SELECT stamps FROM binding_deltas WHERE profileId=:id ORDER BY generation")
+    suspend fun deltas(id: String): List<String>
+
+    @Query("DELETE FROM binding_deltas WHERE profileId=:id")
+    suspend fun clearDeltas(id: String)
+
+    @Query("""INSERT INTO binding_deltas(profileId,generation,stamps)
+        SELECT profileId,:generation,substr(attemptedStamps,2) FROM bindings WHERE profileId=:id""")
+    suspend fun appendDelta(id: String, generation: Long)
+
     @Query("""UPDATE bindings SET generation=:generation, acknowledged=attempted,
-        stamps=coalesce(:compact,stamps || char(10) || substr(attemptedStamps,2)),
+        stamps=coalesce(:compact,stamps),
         pendingToken=NULL, attempted=0, attemptedStamps='', attemptedEvents=NULL,
         historyCursor=:generation, conflictAt=NULL, successAt=:time WHERE profileId=:id""")
-    suspend fun commitAttempt(id: String, generation: Long, compact: String?, time: Long)
+    suspend fun advance(id: String, generation: Long, compact: String?, time: Long)
 
-    @Upsert suspend fun put(row: Binding)
+    @Transaction
+    suspend fun commitAttempt(id: String, generation: Long, compact: String?, time: Long) {
+        if (compact == null) appendDelta(id, generation) else clearDeltas(id)
+        advance(id, generation, compact, time)
+    }
+
+    @Upsert suspend fun writeBinding(row: Binding)
+
+    @Transaction
+    suspend fun put(row: Binding) {
+        clearDeltas(row.profileId)
+        writeBinding(row)
+    }
 
     @Query("UPDATE bindings SET blocked=1 WHERE uid=:uid AND sharedOwner=:owner AND profileId=:id")
     suspend fun block(uid: String, owner: String, id: String)

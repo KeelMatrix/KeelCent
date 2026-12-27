@@ -42,7 +42,8 @@ internal class PortableStore(
         if (link.conflictAt != null) return FileState.CONFLICT
         if (link.acknowledged != row.audit.revision || link.pendingToken != null || db.journal().hasPending(id))
             return FileState.PENDING
-        if (link.generation <= 0 || link.historyCursor != link.generation) return FileState.INCOMPLETE
+        if (link.generation <= 0 || link.historyCursor != link.generation ||
+            db.downloads().get(link.uid, id) != null) return FileState.INCOMPLETE
         return FileState.SYNCED
     }
 

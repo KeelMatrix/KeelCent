@@ -882,10 +882,12 @@ class SyncTest {
         repeat(3) {
             remote.dropNextAck = true
             assertTrue(runCatching { a.sync() }.isFailure)
+            assertEquals(it, a.db.sync().deltas(id).size)
             a.restart()
         }
         a.sync()
         assertEquals(200, remote.commits.size)
+        assertTrue(a.db.sync().deltas(id).isEmpty())
         b.sync()
         val received = b.profile(id)
         assertEquals(600, received.entries.size)

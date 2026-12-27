@@ -169,6 +169,27 @@ class DownloadTest {
         assertEquals(3, db.journal().portableHistory(id).size)
     }
 
+    @Test fun keepLocalAlsoInstallsNewRemotePostingAndReceipt() = resolveWithNewPosting(true)
+    @Test fun keepRemoteAlsoInstallsNewRemotePostingAndReceipt() = resolveWithNewPosting(false)
+
+    private fun resolveWithNewPosting(keepLocal: Boolean) = runBlocking(Dispatchers.IO) {
+        val sync = SyncEngine(db, owner, transport)
+        sync.sync()
+        edit(db, 150)
+        edit(source, 180)
+        val src = profile(source)
+        LedgerStore(source, owner).change(src, Change.Save(src.entries.single().copy(
+            id = "", revision = 0, amount = 25, note = LocalName("Independent"))))
+        SyncEngine(source, owner, cloud).sync()
+        val choice = sync.sync().single()
+        sync.resolve(choice, keepLocal)
+        val result = LedgerStore(db, owner).profiles.first().single { it.id == id }
+        assertEquals(if (keepLocal) 625L else 595L, result.balances[MoneyUnit.USD])
+        val other = result.entries.single { it.note.en == "Independent" }
+        assertEquals(1, db.journal().history(id, other.id).first().size)
+        assertTrue(db.downloads().list(owner).isEmpty())
+    }
+
     @Test fun offlineConflictReusesDeltaAndDoesNotDiscardLocalEdits() = runBlocking(Dispatchers.IO) {
         val sync = SyncEngine(db, owner, transport)
         sync.sync()

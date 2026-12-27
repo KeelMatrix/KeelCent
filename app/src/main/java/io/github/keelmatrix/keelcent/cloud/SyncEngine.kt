@@ -13,6 +13,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 internal class PartialSync(val conflicts: List<Conflict>, cause: Exception) : Exception(cause)
+internal class AwaitingSource : Exception()
+internal fun Throwable.awaitingSource(): Boolean =
+    generateSequence(this) { it.cause }.take(8).any { it is AwaitingSource }
 
 /** Each accepted generation is a single relational snapshot. Only changed records cross the wire. */
 class SyncEngine(
@@ -55,7 +58,7 @@ class SyncEngine(
             } catch (e: Exception) {
                 if (e.isQuotaFailure()) throw PartialSync(conflicts, e)
                 // One unavailable profile must not block other profiles.
-                error = e
+                if (!e.awaitingSource() || error == null) error = e
             }
         }
         if (error != null) {
@@ -78,13 +81,14 @@ class SyncEngine(
         }
         if (current == null) {
             val server = requireNotNull(offered)
-            check(server.count != INITIAL_UPLOAD_COUNT)
+            if (server.count == INITIAL_UPLOAD_COUNT) throw AwaitingSource()
             val initial = receive(id, server)
             val incoming = initial.snapshot
             val accepted = Binding(id, uid, true).withGrant(initial.head.member).accepted(initial.head, incoming)
             db.withTransaction {
                 check(active() && links.profile(id) == null)
                 install(incoming)
+                initial.publishHistory(db)
                 initial.finish(db)
                 links.put(accepted)
                 check(active())
@@ -129,7 +133,7 @@ class SyncEngine(
         }
         val dirty = snapshot.row.audit.revision != binding.acknowledged
         if (head != null && generation > binding.generation) {
-            check(head.count != INITIAL_UPLOAD_COUNT)
+            if (head.count == INITIAL_UPLOAD_COUNT) throw AwaitingSource()
             val received = receive(id, head, binding, snapshot)
             val latest = received.head
             val server = received.snapshot
@@ -144,7 +148,8 @@ class SyncEngine(
                 conflicts = merge.rows.keys.filterTo(merge.conflicting.toMutableSet()) { merge.rows[it] != incoming[it] }
                 null
             }
-            val accepted = if (candidate != null && conflicts.isEmpty()) binding.accepted(latest, server) else null
+            val accepted = if (candidate != null && conflicts.isEmpty())
+                binding.accepted(latest, server, received.acceptedStamps) else null
             db.withTransaction {
                 requireUnchanged(binding, snapshot)
                 if (conflicts.isNotEmpty() || candidate == null) {
@@ -153,6 +158,7 @@ class SyncEngine(
                     merge?.retireConverged(id)
                     val applied = candidate.after(snapshot)
                     install(applied, snapshot)
+                    received.publishHistory(db)
                     received.finish(db)
                     val outstanding = dirty && (applied.records().fingerprints() != incoming.fingerprints() ||
                         db.journal().hasPending(id))
@@ -264,9 +270,9 @@ class SyncEngine(
         }
     }
 
-    private fun Binding.accepted(head: Head, snapshot: Snapshot) = copy(
+    private fun Binding.accepted(head: Head, snapshot: Snapshot, updated: String? = null) = copy(
         generation = head.generation, acknowledged = snapshot.row.audit.revision,
-        stamps = buildString {
+        stamps = updated ?: buildString {
             append(snapshot.records(includeEntries = false).fingerprints().encoded())
             for (entry in snapshot.entries) {
                 append("\nentries_").append(entry.id).append(':').append(entry.fields().fingerprint())
@@ -296,7 +302,7 @@ class SyncEngine(
             val merge = mergeRows(local.records(), incoming, original.baseline(), queued(id))
             merge.retireConverged(id)
             val combined = merge.rows.toMutableMap()
-            received.finish(db)
+            received.publishHistory(db)
             for (key in conflict.keys) {
                 val old = incoming[key]
                 if (key.startsWith("entries_")) db.journal().supersede(id, key.substringAfter('_'))
@@ -317,6 +323,7 @@ class SyncEngine(
             }
             val applied = combined.snapshot(id).after(local)
             install(applied, local)
+            received.finish(db)
             val pending = applied.records().fingerprints() != incoming.fingerprints() ||
                 db.journal().pending(id).isNotEmpty()
             links.put(original.accepted(head, server).copy(acknowledged = if (pending) 0 else applied.row.audit.revision))
@@ -353,7 +360,7 @@ class SyncEngine(
         val id = s.row.id
         check(active())
         if (previous == null) check(links.profile(id) == null)
-        s.domain()
+        // All candidates passed Records.snapshot() validation before the transaction.
         // Most remote updates change only postings. The validated prior snapshot belongs
         // to this profile and its revision was rechecked in this same Room transaction.
         if (previous != null && s.accounts == previous.accounts && s.members == previous.members &&

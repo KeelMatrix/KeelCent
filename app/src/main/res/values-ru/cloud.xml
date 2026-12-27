@@ -67,4 +67,6 @@
     <string name="cl_absent">В этой версии записи нет</string>
     <string name="cl_signed_in">Вы вошли в аккаунт Google</string>
     <string name="cl_committed_slot">Другая сторона уже провела или пропустила эту операцию. Сохраните результат синхронизации. При необходимости внесите отдельное исправление.</string>
+    <string name="cl_waiting_upload">Ожидание первой загрузки</string>
+    <string name="cl_waiting_hint">Завершите первую синхронизацию на исходном устройстве. Профиль станет доступен после полной загрузки.</string>
 </resources>

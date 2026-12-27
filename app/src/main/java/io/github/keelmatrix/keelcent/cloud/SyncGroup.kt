@@ -116,7 +116,7 @@ internal class SyncGroup(
             } catch (e: Exception) {
                 if (e is PartialSync) conflicts += e.conflicts
                 if (e.isQuotaFailure()) throw PartialSync(conflicts, e)
-                error = e
+                if (!e.awaitingSource() || error == null) error = e
             }
         }
         process(personal, heads.filterValues { it.member == null })

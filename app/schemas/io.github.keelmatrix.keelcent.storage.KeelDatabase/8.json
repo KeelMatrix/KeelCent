@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 8,
-    "identityHash": "7f9c82a2bf06c7ac846d78c3ac93ab89",
+    "identityHash": "a30aca8c18c143be26f1690ba31a0e79",
     "entities": [
       {
         "tableName": "identities",
@@ -2252,11 +2252,55 @@
             ]
           }
         ]
+      },
+      {
+        "tableName": "binding_deltas",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profileId` TEXT NOT NULL, `generation` INTEGER NOT NULL, `stamps` TEXT NOT NULL, PRIMARY KEY(`profileId`, `generation`), FOREIGN KEY(`profileId`) REFERENCES `bindings`(`profileId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "profileId",
+            "columnName": "profileId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generation",
+            "columnName": "generation",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stamps",
+            "columnName": "stamps",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "profileId",
+            "generation"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "bindings",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "profileId"
+            ],
+            "referencedColumns": [
+              "profileId"
+            ]
+          }
+        ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7f9c82a2bf06c7ac846d78c3ac93ab89')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a30aca8c18c143be26f1690ba31a0e79')"
     ]
   }
 }

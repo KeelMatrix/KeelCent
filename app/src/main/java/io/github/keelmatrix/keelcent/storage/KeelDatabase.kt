@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [IdentityRow::class, ActorRow::class, ProfileRow::class, MemberRow::class,
         AccountRow::class, CategoryRow::class, EntryRow::class, BudgetRow::class, FavoriteRow::class,
         Binding::class, LedgerEvent::class, ScheduleRow::class, SkipRow::class, PlanRow::class,
-        RestoreReceipt::class, Download::class, DownloadRow::class, DownloadEvent::class],
+        RestoreReceipt::class, Download::class, DownloadRow::class, DownloadEvent::class, BindingDelta::class],
     version = 8, exportSchema = true
 )
 abstract class KeelDatabase : RoomDatabase() {

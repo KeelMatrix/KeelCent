@@ -90,7 +90,7 @@ class LedgerWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 capacity.defer()
                 if (signedIn()) schedule(applicationContext, uid)
                 Result.success()
-            } else Result.retry()
+            } else if (failure.awaitingSource()) Result.success() else Result.retry()
         }
     }
 
@@ -231,7 +231,7 @@ class CloudSession(
             for (manual in channel) {
                 if (capacity.retryAt != null || !manual && (status.paused || latest == null)) continue
                 retry?.cancel()
-                status = status.copy(syncing = true)
+                status = status.copy(syncing = true, waitingForSource = false)
                 try {
                     if (!adminChecked || manual) {
                         val allowed = remote.admin()
@@ -242,6 +242,7 @@ class CloudSession(
                         adminChecked = true
                     }
                     val heads = if (manual || latest == null) sync.heads() else checkNotNull(latest)
+                    if (latest == null) latest = heads
                     val conflicts = withContext(Dispatchers.Default) { sync.reconcile(heads) }
                     ensureActive()
                     status = status.copy(failed = false, syncing = false, offline = !app.online(), conflicts = conflicts,
@@ -253,6 +254,12 @@ class CloudSession(
                     ensureActive()
                     if (failure.isQuotaFailure()) capacity.defer()
                     ensureActive()
+                    if (failure.awaitingSource()) {
+                        // The header listener wakes us when the source finishes. Polling cannot help.
+                        status = status.copy(syncing = false, failed = false, waitingForSource = true,
+                            conflicts = (failure as? PartialSync)?.conflicts ?: status.conflicts)
+                        continue
+                    }
                     if (capacity.retryAt != null) {
                         status = status.copy(syncing = false, failed = false, retryAt = capacity.retryAt,
                             conflicts = (failure as? PartialSync)?.conflicts ?: status.conflicts)
@@ -289,15 +296,25 @@ class CloudSession(
         status = old.copy(paused = paused, syncing = false)
     }
 
+    private suspend fun cloudAction(action: suspend () -> Unit) {
+        check(capacity.retryAt == null)
+        try {
+            action()
+        } catch (failure: Exception) {
+            if (failure.isQuotaFailure()) capacity.defer()
+            throw failure
+        }
+    }
+
     suspend fun associate(profile: Profile) {
         require(status.canCreate)
-        checkNotNull(engine).link(profile)
+        cloudAction { checkNotNull(engine).link(profile) }
         manual()
     }
 
     suspend fun resolve(conflict: Conflict, keepLocal: Boolean) {
         val current = checkNotNull(engine)
-        withContext(Dispatchers.Default) { current.resolve(conflict, keepLocal) }
+        cloudAction { withContext(Dispatchers.Default) { current.resolve(conflict, keepLocal) } }
         if (current !== engine) return
         status = status.copy(conflicts = status.conflicts - conflict)
         manual()

@@ -5,6 +5,7 @@ import android.net.Uri
 import io.github.keelmatrix.keelcent.cloud.Right
 import io.github.keelmatrix.keelcent.data.*
 import io.github.keelmatrix.keelcent.storage.Binding
+import io.github.keelmatrix.keelcent.storage.Download
 import io.github.keelmatrix.keelcent.storage.KeelDatabase
 import io.github.keelmatrix.keelcent.storage.LedgerStore
 import kotlinx.coroutines.CancellationException
@@ -129,6 +130,16 @@ class PortableStoreTest {
         store.write(output, filter, ExportFormat.JSON)
         assertTrue(calls > 0)
         assertEquals(1, JSONObject(output.toString("UTF-8")).getInt("count"))
+    }
+
+    @Test fun sharedBackupCannotClaimCompletionDuringADurableDownload() = runBlocking(Dispatchers.IO) {
+        val (p, grant) = shared()
+        val store = PortableStore(db, viewer, p, { true }) { true }
+        db.downloads().put(Download(viewer, p.id, owner, grant.grantVersion, 7L, 7L, 9L, "next", 20))
+        assertEquals(FileState.INCOMPLETE, store.status())
+        blocked(FileState.INCOMPLETE) { store.authorize() }
+        db.downloads().discard(viewer, p.id)
+        assertEquals(FileState.SYNCED, store.status())
     }
 
     @Test fun staleOrRevokedGrantWhileCheckingServerCannotReleaseData() = runBlocking(Dispatchers.IO) {

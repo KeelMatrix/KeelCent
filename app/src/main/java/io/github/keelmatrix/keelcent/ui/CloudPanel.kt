@@ -84,6 +84,7 @@ fun CloudPanel(model: KeelViewModel, compact: Boolean = false, hideEmail: Boolea
             status.paused -> R.string.cl_paused
             status.offline -> R.string.cl_offline
             status.failed -> R.string.cl_failed
+            status.waitingForSource -> R.string.cl_waiting_upload
             status.download != null -> R.string.cl_download
             status.syncing -> R.string.cl_syncing
             status.pending > 0 -> R.string.cl_pending
@@ -96,7 +97,7 @@ fun CloudPanel(model: KeelViewModel, compact: Boolean = false, hideEmail: Boolea
                 val attention = (status.storedConflicts > 0 || status.conflicts.isNotEmpty()) || status.failed
                 val symbol = when {
                     attention -> Icons.Rounded.SyncProblem
-                    status.retryAt != null -> Icons.Rounded.Schedule
+                    status.retryAt != null || status.waitingForSource -> Icons.Rounded.Schedule
                     status.paused || status.offline -> Icons.Rounded.CloudOff
                     status.download != null || status.syncing || status.pending > 0 -> Icons.Rounded.Sync
                     profile != null && profile.id !in status.linked -> Icons.Rounded.CloudQueue
@@ -272,6 +273,7 @@ private fun SyncActions(model: KeelViewModel, status: CloudStatus) {
         ManagementHint(stringResource(R.string.cl_quota_hint))
         if (!status.paused) ManagementHint(stringResource(R.string.cl_quota_retry, date))
     }
+    if (status.waitingForSource) ManagementHint(stringResource(R.string.cl_waiting_hint))
     status.download?.let { progress ->
         Text(stringResource(R.string.cl_download), style = MaterialTheme.typography.titleSmall)
         if (!LocalPrivacyMask.current) {

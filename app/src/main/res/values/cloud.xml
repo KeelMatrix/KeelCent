@@ -67,4 +67,6 @@
     <string name="cl_absent">No record in this version</string>
     <string name="cl_signed_in">Signed in with Google</string>
     <string name="cl_committed_slot">Another device already posted or skipped this occurrence. Keep that result and record any correction separately.</string>
+    <string name="cl_waiting_upload">Waiting for the first upload</string>
+    <string name="cl_waiting_hint">Finish the first sync on the original device. This device will wait for a complete profile.</string>
 </resources>

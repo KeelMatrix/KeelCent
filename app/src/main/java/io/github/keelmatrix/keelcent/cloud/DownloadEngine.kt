@@ -10,17 +10,25 @@ internal const val PAGE_SIZE = 250
 /** Install the journal and consume its checkpoint in the same transaction as the validated ledger. */
 internal class Incoming(
     val head: Head, val snapshot: Snapshot,
-    private val events: List<LedgerEvent> = emptyList(), private val stage: Download? = null
+    private val events: List<LedgerEvent> = emptyList(), private val stage: Download? = null,
+    val acceptedStamps: String? = null
 ) {
-    suspend fun finish(db: KeelDatabase) {
+    suspend fun publishHistory(db: KeelDatabase) {
         if (stage == null) {
             events.forEach { db.journal().add(it) }
             return
         }
         val dao = db.downloads()
         check(dao.get(stage.uid, stage.profileId) == stage)
-        check(!dao.orphan(stage.uid, stage.profileId))
         dao.activateEvents(stage.uid, stage.profileId)
+    }
+
+    // Some resolutions include a new remote posting and a locally rebased edit.
+    // Publish server receipts before rebasing, but verify references after installing both.
+    suspend fun finish(db: KeelDatabase) {
+        if (stage == null) return
+        val dao = db.downloads()
+        check(!dao.orphan(stage.uid, stage.profileId))
         dao.discard(stage.uid, stage.profileId)
     }
 }
@@ -77,9 +85,11 @@ internal class DownloadEngine(
             if (current.generation == state.target) {
                 check(current == target)
                 val source = if (state.since == 0L) Base() else checkNotNull(base)
-                val result = assemble(id, state, source)
+                val stamps = if (state.since > 0) checkNotNull(binding).baseline().toMutableMap() else null
+                val result = assemble(id, state, source, stamps)
                 guard()
-                return Incoming(current, result, stage = state)
+                return Incoming(current, result, stage = state,
+                    acceptedStamps = stamps?.takeIf { it.size == state.expected }?.encoded())
             }
             state = update(state) {
                 state.copy(target = current.generation, operation = current.operation, expected = current.count,
@@ -178,7 +188,9 @@ internal class DownloadEngine(
 
     // Materialize typed entries one page at a time. Retaining tens of thousands of raw
     // Firestore maps and all journal payloads alongside the Room snapshot can exhaust RAM.
-    private suspend fun assemble(id: String, progress: Download, base: Base): Snapshot {
+    private suspend fun assemble(
+        id: String, progress: Download, base: Base, stamps: MutableMap<String, String>?
+    ): Snapshot {
         var key = ""
         var seen = 0
         do {
@@ -187,6 +199,9 @@ internal class DownloadEngine(
             for (row in page) {
                 key = row.rowKey
                 val fields = row.payload.fields()
+                if (stamps != null) {
+                    if (fields.isEmpty()) stamps.remove(key) else stamps[key] = fields.fingerprint()
+                }
                 if (key.startsWith("entries_")) {
                     val entry = key.removePrefix("entries_")
                     if (fields.isEmpty()) base.entries.remove(entry) else {

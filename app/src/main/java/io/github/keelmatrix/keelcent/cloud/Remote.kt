@@ -60,5 +60,5 @@ data class CloudStatus(
     val conflicts: List<Conflict> = emptyList(), val loginFailed: Boolean = false,
     val signingIn: Boolean = false, val offline: Boolean = false, val noAccount: Boolean = false,
     val storedConflicts: Int = 0, val uid: String? = null, val canCreate: Boolean = false,
-    val download: DownloadProgress? = null, val retryAt: Long? = null
+    val download: DownloadProgress? = null, val retryAt: Long? = null, val waitingForSource: Boolean = false
 )

@@ -23,9 +23,13 @@ A long transfer needs space for staged rows and history alongside the old and ne
 
 ## Conflicts between otherwise valid edits
 
-Archiving different wallets can leave no active account in the merged profile. The same issue can affect the last active root categories of an income or expense group. KeelCent presents the competing archives together. Unrelated postings remain separate from that decision.
+Archiving different wallets can leave no active account in the merged profile. The same issue can affect the last active root categories of an income or expense group. KeelCent presents the competing archives together. Unrelated postings remain separate from that decision. Open the conflict, compare the two versions and choose the one with the account and category you want to keep active. Wait for synchronization to finish. Entries already assigned to archived records keep their original references.
 
 Two devices can create distinct accounts, payers or sibling categories with matching names. Selecting one version could lose a new reference. The conflict dialog identifies the two records instead. Rename one from Settings, then synchronize again. Ask an authorized member to rename the other record if necessary. If more than one pair conflicts, resolve each in turn. The original identifiers and pending edits remain intact.
+
+If a recurring occurrence was already posted or skipped by another installation, keep that result. Enter any correction separately. For ordinary competing edits, review the conflicting records before confirming. An owner retains the other version in a local recovery copy. A member can review unsent transaction edits in history while access remains active. If access has been withdrawn, contact the profile owner. Retrying a blocked copy cannot restore permission.
+
+The [two-account checks](quality.md#targeted-follow-up-on-081) cover both competing archive decisions, all three name collisions, interrupted transfers and withdrawal of membership with an unsent posting.
 
 ## Writes and retries
 

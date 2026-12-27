@@ -65,7 +65,7 @@ Editing retains the transaction ID. Duplicating creates an independent entry. De
 
 ## Local reporting
 
-Version 0.8.1 uses schema 8 and sync format 3. The reporting engine reads the existing authorized snapshot. The journal query projects only entry, actor and display label from non-superseded creation receipts in sequence order. The earliest valid creation agrees with transaction history. Rows with no such receipt keep an unknown creator. Edits and payer changes never reassign the creator. These derived maps are transient and do not change the wire representation.
+Version 1.0.0 continues to use schema 8 and sync format 3. The reporting engine reads the existing authorized snapshot. The journal query projects only entry, actor and display label from non-superseded creation receipts in sequence order. The earliest valid creation agrees with transaction history. Rows with no such receipt keep an unknown creator. Edits and payer changes never reassign the creator. These derived maps are transient and do not change the wire representation.
 
 Saved combinations belong to the viewer and profile on this device. Their storage is separate from financial records. Reporting changes neither the sync checkpoint nor the profile revision. See [report definitions and drill-downs](reports.md).
 

@@ -2,14 +2,14 @@
 
 ## Scope and safety
 
-Milestone 9.1 adds resumable synchronization, Spark capacity controls and local write optimization. Production remains on hold. Preserve Indigo, English and Russian, and the two development variants. Complete and test populated Room migrations before connecting sync. Use only the existing development project. Never enable billing, telemetry, production resources or CI/CD. Use isolated synthetic profiles and never inspect, export, overwrite or upload private records for testing.
+KeelCent 1.0.0 (11) is prepared for controlled private installation. Preserve Indigo, English and Russian, separate development variants and the unsuffixed release. Production provisioning, signing and local owner verification were authorized for Milestone 10. Routine development belongs in a separate development project or the demo emulator. Never target production without explicit scope. Use isolated synthetic records and never inspect, export, overwrite or upload personal data for tests. No billing, telemetry, external distribution or CI/CD.
 
 **Standing rule for every milestone.** Once the user approves a milestone's scope, complete implementation, debugging, tests, documentation, validated commits, pushes and delivery autonomously. Make reasonable decisions independently and explain them transparently. Avoid intermediate approval checkpoints. Ask only for genuine blockers, necessary human actions or authorization beyond the agreed scope. Stop after delivering the verified milestone and await approval for the next one.
 
 * Fresh installs start without financial records. Keep sample ledgers in tests and development previews only. Preserve user interface preferences through upgrades. Never turn prototype examples into user records.
 * Preserve amounts in their original currency with exact fractional precision. No invented exchange rates. Keep transfers atomic, within one profile, and out of income and spending.
 * Preserve history through archival and recoverable transaction deletion. Treat changes to referenced records carefully. Never use destructive migration, clear application data or uninstall to make a test pass. Document schema versions, migrations and verified test commands as implementation progresses.
-* Wait for approval before Milestone 10 (production setup and private distribution). Distinguish scheduled work from actual defects.
+* Keep APKs and signing material local. Only the owner distributes private builds. No public posting, store submission, tags or releases. See [the release guide](docs/release.md), [private installation](docs/private-install.md) and [manual migration](docs/migration.md).
 
 * Start with the relevant files below. Avoid broad scans, sibling repositories, repeated equivalent commands and unrelated edits. Limit routine repository state checks to four commands. Use RTK where helpful, especially for noisy output, and bound fallback logs to relevant errors.
 * Use the installed Caveman skills when relevant for concise communication, review, commits and summaries. Never compress instructions, source or project configuration. Keep public docs platform-neutral. Present user-facing commands as one-liners.
@@ -23,11 +23,11 @@ Read `docs/development.md` for the portable toolchain, side-by-side APKs, device
 
 * `settings.gradle.kts`, `build.gradle.kts` and `app/build.gradle.kts` configure repositories, built-in Kotlin, Compose, SDK levels and build types. Keep both development application IDs and distinct launcher names. Never wire production credentials into either.
 * `gradle.properties` caps workers and JVM heap. The first build needs access to Google's Maven repository and Maven Central. Use `--offline` only once dependencies are cached.
-* `firebase.json`, `firestore.rules` and `firestore.indexes.json` describe development infrastructure. Only target the authorized development project explicitly. No production, billing, telemetry or permissive test rules. Use `security/admin.mjs` from a trusted owner session for initial provisioning. Never let clients initialize or replace the administrator.
+* `firebase.json`, `firestore.rules` and `firestore.indexes.json` describe the shared schema. Always name the intended project explicitly. Keep production separate. Use `security/admin.mjs` from a trusted owner session for initial provisioning. Never let clients initialize or replace the administrator.
 
 ## Ledger decisions
 
-Read `docs/ledger.md` before changing the schema, a currency or a financial invariant. Version 0.8.1 reads Room schema 8 and uses sync format 3. Upgrade 7 → 8 adds three download tables and a per-binding delta table. Upgrade 6 → 7 adds local restore receipts. Upgrade 5 → 6 adds nullable occurrence references, schedules, skips and budget plans. Upgrade 4 → 5 adds shared grants, pending writes and transaction history. Migration 1 → 2 adds the chronology index, 2 → 3 backfills historic fractional precision and adds manual conversions, and 3 → 4 adds account bindings. The migration tests open populated databases created from all seven committed prior schemas.
+Read `docs/ledger.md` before changing the schema, a currency or a financial invariant. Version 1.0.0 reads Room schema 8 and uses sync format 3. Upgrade 7 → 8 adds three download tables and a per-binding delta table. Upgrade 6 → 7 adds local restore receipts. Upgrade 5 → 6 adds nullable occurrence references, schedules, skips and budget plans. Upgrade 4 → 5 adds shared grants, pending writes and transaction history. Migration 1 → 2 adds the chronology index, 2 → 3 backfills historic fractional precision and adds manual conversions, and 3 → 4 adds account bindings. The migration tests open populated databases created from all seven committed prior schemas.
 
 Keep original currency and precision per record. Preferences do not relabel earlier amounts. Keep budgets and account balances separated by currency and distinguish partial totals when a manual conversion is missing. Negative balances are valid. Confirm opening corrections. Require one active account and a local owner. A payer label grants no permissions. Include archived account balances and let restoration retain historical references. Retain Trash until a later approved retention policy.
 
@@ -93,6 +93,11 @@ For exports, backup validation, Room restore, permission checks and migrations u
 * Run `./gradlew :app:testDebugUnitTest --tests '*DownloadTest' --tests '*DownloadScaleTest' --tests '*SyncCapacityTest' --tests '*FreshCommitTest'`. Inspect the DOWNLOAD lines in the DownloadScaleTest XML. Use `--tests '*DownloadScaleTest.oneThousand'` for the smallest dataset. Test real Firebase rules only with the demo emulator for capacity exercises. Never intentionally exhaust a live quota.
 * On an authorized test device follow the [interruption protocol](docs/quality.md) with `cloud.InterruptedDownloadTest` on debug2. Verify the saved row cursor before the first resumed request. The fixture does not access existing financial data.
 * Observe the server-confirmed header and current member grant before publishing. Preserve receipt order through conflict resolution. Check UI status for incomplete downloads, capacity delay and cancellation. Add regressions for changed permission and quota paths.
+
+### Private release verification
+
+* `app/build.gradle.kts` validates exactly one local client file per configured build type. A missing development file makes only that variant offline. For release, require `app/src/release/google-services.json` and the independent expected `KEELCENT_PRODUCTION_PROJECT_ID`. Gradle emits only an unsigned release. Never use a debug key for production. Before signing, match the registered Android SHA-1, OAuth web client, package, project and expected certificate independently.
+* Use `./gradlew :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease --continue --no-scan`. Verify the actual runtime dependency graph, `app/src/release/AndroidManifest.xml`, localized policy in `ui/CloudPanel.kt` and `values*/privacy.xml`, signed manifest, checksum and update identity. Use only the two development variants for instrumented tests. Keep real release checks separate from instrumented results.
 
 ### Full verification
 
@@ -176,7 +181,7 @@ Run dueOwner on debug and dueMember on debug2 concurrently. Each disconnects its
 
 #### Quality verification
 
-For the independent QA pass, see the [findings and evidence](docs/quality.md#independent-pre-production-qa). Production remains on hold. Leave physical devices disconnected unless a specific check needs one. Use `./gradlew :app:testDebugUnitTest --tests '*HostScreenTest' --tests '*BudgetSectionTest' --tests '*WorkspaceTest'` for local Compose semantics, calendar and visibility checks. The plain Robolectric activity uses isolated synthetic records. Never connect its fixtures to an authenticated workspace.
+For the independent QA pass, see the [findings and evidence](docs/quality.md#independent-pre-production-qa). Leave physical devices disconnected unless a specific check needs one. Use `./gradlew :app:testDebugUnitTest --tests '*HostScreenTest' --tests '*BudgetSectionTest' --tests '*WorkspaceTest'` for local Compose semantics, calendar and visibility checks. The plain Robolectric activity uses isolated synthetic records. Never connect its fixtures to an authenticated workspace.
 
 Use `./gradlew :app:testDebugUnitTest --tests '*SyncTest.opposingArchives*' --tests '*SyncTest.collidingWalletNames*' --tests '*PortableStoreTest' --tests '*RateTest' --tests '*RecurrenceTest' --tests '*RecurringStoreTest'` for conflicting metadata, provider delays, overlapping rate tables and scheduled postings. `LedgerScaleTest` now prints IDLE_50K alongside the existing repository timings. Distinguish financial backup layout 7 from the installed Room schema. Changes to sync-only storage do not require a new backup format.
 

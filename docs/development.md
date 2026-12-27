@@ -21,7 +21,7 @@ Use the checked-in Gradle wrapper from the repository root. Examples use `./grad
 ./gradlew :app:lintDebug :app:lintDebug2
 ```
 
-A clean checkout builds both variants for local use without Firebase configuration, Node.js, Android Studio or an Android emulator. The build enables Google authentication and cloud synchronization only when both variant configuration files are present at Gradle configuration time. Both builds use the local Android debug certificate. The application namespace is `io.github.keelmatrix.keelcent`. The unsuffixed production ID is reserved.
+A clean checkout builds both variants for local use without Firebase configuration, Node.js, Android Studio or an Android emulator. Each variant independently enables Google authentication and synchronization when its own valid client file is present. Adding or removing a file affects only that variant. A malformed file fails the corresponding build. Both builds use the local Android debug certificate. The application namespace is `io.github.keelmatrix.keelcent`. The [release build](release.md) uses the unsuffixed application ID and requires a different project and signing identity.
 
 Room uses KSP. Commit the schema JSON in `app/schemas` with every database change. For a focused check, choose the relevant suite.
 
@@ -79,7 +79,7 @@ This starts only the local Firestore service at `127.0.0.1:8088`. The [test suit
 
 ## Optional independent development backend
 
-Use your own development project and debug signing certificate. Keep billing disabled on Spark. Leave Analytics, Crashlytics, telemetry and optional CLI data collection off. The production package and production services are reserved.
+Use your own development project and debug signing certificate. Keep billing disabled on Spark. Leave Analytics, Crashlytics, telemetry and optional CLI data collection off. Keep both development packages separate from production.
 
 ### 1. Create the development project
 
@@ -155,7 +155,7 @@ Keep the synthetic cloud profile open in **debug** as its owner. Switch **debug2
 
 ### 7. Verify planning and exchange rates
 
-Use [the rate guide](exchange-rates.md) to verify live rates separately from deterministic currency tests. Version 0.8.1 retains format 3 and uses Room schema 8. Apply the tested development rules when upgrading the two clients. The existing generation indexes and payload exemptions also cover plans, schedules and skips.
+Use [the rate guide](exchange-rates.md) to verify live rates separately from deterministic currency tests. Version 1.0.0 retains format 3 and uses Room schema 8. Apply the tested development rules when upgrading the two clients. The existing generation indexes and payload exemptions also cover plans, schedules and skips.
 
 1. Record an expense in another currency. Accept a dated estimate, refresh rates, reopen the entry and confirm the saved value has stayed fixed. Replace it with the actual settlement and inspect the journal. Try a missing conversion offline.
 2. Add a recurring payment starting in the future. Confirm the preview leaves balances alone. Skip one date, pause, resume and change the amount. Check historical entries before and after editing an individual occurrence. Historical start dates can create real postings. Use only an isolated test profile.

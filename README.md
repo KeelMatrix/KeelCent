@@ -4,7 +4,9 @@ KeelCent is a native Android app for personal and shared finances. Record expens
 
 ## Getting started
 
-Version 0.8.1 supports Android 10 (API 29) and newer. Build two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, installation and optional Firebase setup.
+Version 1.0.0 supports Android 10 (API 29) and newer. Invited users can follow the [private installation guide](docs/private-install.md) and [manual migration guide](docs/migration.md). Operators can review the [release procedure](docs/release.md).
+
+Build two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, installation and optional Firebase setup.
 
 Start with a profile and an account. The reporting currency defaults to USD. Each account, payment and budget can use its own currency. For example, you can record a euro purchase on a dollar card, then add the exact dollar charge when it appears on your statement. KeelCent keeps the original amount and marks incomplete totals until you provide the conversion. Transfers move funds between accounts without adding income or spending.
 

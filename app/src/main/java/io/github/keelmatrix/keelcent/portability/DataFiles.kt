@@ -9,6 +9,15 @@ import kotlinx.coroutines.*
 
 internal enum class FilePage { MENU, EXPORT, BACKUP, RESTORE, PREVIEW, SAVED, RESTORED }
 
+/** Match the case-insensitive equality used by both confirmation and the Room transaction. */
+internal fun suggestRestoreName(base: String, existing: List<String>): String {
+    val taken = existing.toSortedSet(String.CASE_INSENSITIVE_ORDER)
+    return generateSequence(1) { it + 1 }.map {
+        val suffix = if (it == 1) "" else " ($it)"
+        base.textPrefix(36 - suffix.length).trimEnd() + suffix
+    }.first { it !in taken }
+}
+
 /** Kept in the ViewModel while the system picker is open. No archive or URI in saved instance state. */
 internal class DataFiles(
     val source: Profile?,
@@ -148,11 +157,7 @@ internal class DataFiles(
             if (imports.duplicate(validated)) throw DuplicateBackup()
             known = imports.priorVersion(validated)
             val base = if (masked) fallbackName else validated.snapshot.row.name
-            val taken = names().mapTo(hashSetOf()) { it.lowercase() }
-            name = generateSequence(1) { it + 1 }.map {
-                val suffix = if (it == 1) "" else " ($it)"
-                base.textPrefix(36 - suffix.length).trimEnd() + suffix
-            }.first { it.lowercase() !in taken }
+            name = suggestRestoreName(base, names())
             archive = validated
             page = FilePage.PREVIEW
         }

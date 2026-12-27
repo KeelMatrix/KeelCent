@@ -4,7 +4,11 @@ import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import java.io.*
+import java.nio.channels.Channels
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption.*
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -35,32 +39,38 @@ internal class DocumentIO(private val resolver: ContentResolver, private val cac
         format: ExportFormat?, active: () -> Boolean
     ) = withContext(Dispatchers.IO) {
         document(uri)
-        // Unlink the private staging file as soon as both streams are open. On Android the
-        // kernel releases it even if the process dies before finally executes.
+        // Keep one private handle through validation and copying. Request deletion on close
+        // even on filesystems where removing an open file by path is not supported.
         val scratch = File.createTempFile("kc-", ".part", cache)
         try {
-            FileOutputStream(scratch).use { out ->
-                FileInputStream(scratch).use { input ->
-                    scratch.delete()
-                    val target = out.buffered(64 * 1024)
-                    store.write(target, filter, format)
-                    target.flush()
-                    store.authorize()
-                    ensureActive()
-                    if (!active()) throw FileBlocked(FileState.DENIED)
-                    val destination = resolver.openOutputStream(uri, "wt") ?: throw IOException()
-                    destination.use { stream ->
-                        val block = ByteArray(64 * 1024)
-                        while (true) {
-                            ensureActive()
-                            if (!active()) throw FileBlocked(FileState.DENIED)
-                            store.requireActive()
-                            val count = input.read(block)
-                            if (count == -1) break
-                            stream.write(block, 0, count)
+            FileChannel.open(scratch.toPath(), READ, WRITE, DELETE_ON_CLOSE).use { channel ->
+                scratch.delete()
+                val target = Channels.newOutputStream(channel).buffered(64 * 1024)
+                store.write(target, filter, format)
+                target.flush()
+                channel.position(0L)
+                val input = Channels.newInputStream(channel)
+                val grant = store.authorize()
+                ensureActive()
+                if (!active()) throw FileBlocked(FileState.DENIED)
+                val destination = resolver.openOutputStream(uri, "wt") ?: throw IOException()
+                destination.use { stream ->
+                    store.checkRelease(grant)
+                    var checked = SystemClock.elapsedRealtime()
+                    val block = ByteArray(64 * 1024)
+                    while (true) {
+                        ensureActive()
+                        if (!active()) throw FileBlocked(FileState.DENIED)
+                        store.requireActive()
+                        val count = input.read(block)
+                        if (count == -1) break
+                        if (grant != null && SystemClock.elapsedRealtime() - checked >= 1_000L) {
+                            store.checkRelease(grant)
+                            checked = SystemClock.elapsedRealtime()
                         }
-                        stream.flush()
+                        stream.write(block, 0, count)
                     }
+                    stream.flush()
                 }
             }
         } finally {

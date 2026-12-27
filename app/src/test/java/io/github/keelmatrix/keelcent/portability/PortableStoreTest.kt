@@ -20,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -219,6 +220,44 @@ class PortableStoreTest {
         } catch (_: CancellationException) {
             assertTrue(cache.listFiles()!!.isEmpty())
         }
+    }
+
+    @Test fun restoreNameMatchesCaseInsensitiveConfirmationAndPreservesWholeEmoji() {
+        // Unicode lowercasing expands the dotted capital I but ignoreCase compares it as one character.
+        val names = listOf("istanbul", "ISTANBUL (2)")
+        assertEquals("İstanbul (3)", suggestRestoreName("İstanbul", names))
+        val stem = "Я".repeat(31)
+        val name = stem + "💰"
+        assertEquals(stem + " (2)", suggestRestoreName(name, listOf(name)))
+    }
+
+    @Test fun membershipChangeWhileProviderOpensStopsReleaseBeforeFirstByte() = runBlocking(Dispatchers.IO) {
+        val (p, grant) = shared()
+        val cache = File(app.cacheDir, "provider-delay").apply { mkdirs() }
+        val io = DocumentIO(app.contentResolver, cache)
+        val bytes = ByteArrayOutputStream()
+        var checks = 0
+        val store = PortableStore(db, viewer, p, { true }) { checks++; true }
+        val resolver = shadowOf(app.contentResolver)
+        for ((next, expected) in listOf(
+            grant.copy(grantVersion = grant.grantVersion + 1) to FileState.STALE,
+            grant.copy(blocked = true) to FileState.DENIED
+        )) {
+            db.sync().put(grant)
+            resolver.registerOutputStreamSupplier(target) {
+                // A listener updates Room before the screen has seen the change.
+                runBlocking { db.sync().put(next) }
+                bytes
+            }
+            blocked(expected) { io.save(target, store, filter, ExportFormat.JSON) { true } }
+            assertEquals(0, bytes.size())
+            assertTrue(cache.listFiles()!!.isEmpty())
+        }
+        db.sync().put(grant)
+        resolver.registerOutputStreamSupplier(target) { bytes }
+        io.save(target, store, filter, ExportFormat.JSON) { true }
+        assertEquals(1, JSONObject(bytes.toString("UTF-8")).getInt("count"))
+        assertEquals(6, checks) // two server checks per file, even for the slow-provider path
     }
 
     @Suppress("DEPRECATION")

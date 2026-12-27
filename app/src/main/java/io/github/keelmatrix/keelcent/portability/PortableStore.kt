@@ -60,9 +60,9 @@ internal class PortableStore(
     }
 
     // Also used immediately before releasing the private staging file and before invoking Share.
-    suspend fun authorize() {
+    suspend fun authorize(): Binding? {
         val link = db.withTransaction { authorizeLocal() }
-        if (!member) return
+        if (!member) return null
         val grant = checkNotNull(link)
         val confirmed = try {
             verify(grant)
@@ -72,11 +72,15 @@ internal class PortableStore(
             throw FileBlocked(FileState.INCOMPLETE)
         }
         if (!confirmed) throw FileBlocked(FileState.DENIED)
-        db.withTransaction {
-            val current = authorizeLocal()
-            if (current == null || current.grantVersion != grant.grantVersion || current.generation != grant.generation)
-                throw FileBlocked(FileState.STALE)
-        }
+        checkRelease(grant)
+        return grant
+    }
+
+    /** A document provider may block while opening. Recheck Room without another server read. */
+    suspend fun checkRelease(grant: Binding?): Unit = db.withTransaction {
+        val current = authorizeLocal()
+        if (member && (grant == null || current == null || current.grantVersion != grant.grantVersion ||
+                current.generation != grant.generation)) throw FileBlocked(FileState.STALE)
     }
 
     /** Read all required tables together. Encode only after releasing the SQLite transaction. */

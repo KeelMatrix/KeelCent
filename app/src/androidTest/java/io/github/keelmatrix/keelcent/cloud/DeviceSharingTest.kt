@@ -50,6 +50,10 @@ class DeviceSharingTest {
         val id = args.getString("id")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val owner = when (phase) {
+            "replaceExport", "archiveSetup", "archiveOwner", "archiveReset", "namesOwner", "resumeOwner", "confirmOwner" -> true
+            "interruptMember" -> false
+            "delayRevoke", "delayReplace", "delayAllow", "archiveOffline", "archiveLocal", "archiveRemote",
+            "namesOffline", "namesReconcile", "confirmMember", "pendingOffline", "verifyDenied", "revokedRestart" -> false
             "allowExport", "revokeExport", "endExport", "plan", "dueOwner", "convergeOwner", "finishOwner", "seed", "invite", "qr", "grant", "parallel", "clash", "downgrade", "remove" -> true
             "export", "refuseExport", "loadPlan", "dueMember", "convergeMember", "finishMember", "recipient", "accept", "acceptQr", "offline", "resume", "resolve", "pending", "denied" -> false
             else -> error("Unknown sharing phase")
@@ -82,7 +86,7 @@ class DeviceSharingTest {
     }
 }
 
-private class SharingFixture(context: Context, val db: KeelDatabase, val fixture: String) {
+private class SharingFixture(private val context: Context, val db: KeelDatabase, val fixture: String) {
     private val auth = FirebaseAuth.getInstance()
     private val user = checkNotNull(auth.currentUser)
     private val uid = user.uid
@@ -116,6 +120,11 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
     private val rights = setOf(Right.VIEW, Right.CREATE, Right.EDIT_OWN, Right.DELETE_OWN, Right.RESTORE_OWN)
     private lateinit var pid: String
     private lateinit var engine: SyncEngine
+    private val archiveRights = rights + setOf(Right.ACCOUNTS, Right.CATEGORIES, Right.SETTINGS)
+    private enum class Fault { AFTER_COMMIT, SECOND_PAGE }
+    private class Interrupted : Exception()
+    private var fault: Fault? = null
+    private var expectedResume: Cursor? = null
 
     private suspend fun profile(): Profile = store.profiles.first().single().also {
         check(it.id == pid && it.name.en == fixture && !it.deleted)
@@ -199,7 +208,7 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
                 sharing.accept(code)
                 val consumed = if (image) qr else incoming
                 check(consumed.delete() && outgoing.delete())
-            } else profile()
+            } else if (phase != "revokedRestart") profile()
             val joined = firestore.document("users/$uid/joined/$pid").get(Source.SERVER).await()
             check(joined.getString("profile") == pid)
             val ownerUid = checkNotNull(joined.getString("owner"))
@@ -207,6 +216,21 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
             val grant = checkNotNull(parseParticipant(ledger.collection("participants").document(uid)
                 .get(Source.SERVER).await()))
             check(grant.uid == uid && grant.email == email && grant.owner == ownerUid && grant.profile == pid)
+            if (phase == "verifyDenied" || phase == "revokedRestart") {
+                check(fixture.startsWith("M9-") && !grant.active)
+                val pending = db.journal().pending(pid).single()
+                check(pending.afterJson.fields()["note"] == "Pending private" && pending.actor == uid)
+                permissionDenied { ledger.get(Source.SERVER).await() }
+                if (phase == "verifyDenied") {
+                    val stale = profile()
+                    check(stale.entries.size == 9 && stale.balances[MoneyUnit.USD] == 9_025L)
+                    check(db.authorizeMemberships(uid, listOf(grant)) { auth.currentUser?.uid == uid }.isEmpty())
+                    check(runCatching { store.change(stale, Change.Rename("Blocked")) }.isFailure)
+                }
+                check(db.sync().metadata(pid)?.blocked == true && store.profiles.first().isEmpty())
+                check(db.journal().pending(pid).single() == pending && auth.currentUser?.uid == uid)
+                return
+            }
             if (phase == "denied") {
                 check(!grant.active)
                 permissionDenied { ledger.get(Source.SERVER).await() }
@@ -280,7 +304,14 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
                 val viewer = participant()
                 check(fixture.startsWith("M9-") && viewer.rights == setOf(Right.VIEW))
                 sharing.permissions(viewer, setOf(Right.VIEW, Right.EXPORT))
-                check(outgoing.delete())
+                if (outgoing.exists()) check(outgoing.delete())
+            }
+            "replaceExport" -> {
+                val viewer = participant()
+                check(fixture.startsWith("M9-") && Right.EXPORT in viewer.rights)
+                val next = if (Right.CREATE in viewer.rights) viewer.rights - Right.CREATE else viewer.rights + Right.CREATE
+                sharing.permissions(viewer, next)
+                check(participant().let { it.changed > viewer.changed && it.rights == next })
             }
             "revokeExport" -> {
                 val viewer = participant()
@@ -290,6 +321,48 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
             "endExport" -> {
                 check(fixture.startsWith("M9-"))
                 sharing.remove(participant())
+            }
+            "archiveSetup" -> {
+                check(fixture.startsWith("M9-") && profile().entries.single().note.en == "Seed")
+                val viewer = participant()
+                sharing.link(viewer, profile().members.single { !it.owner }.id)
+                sharing.permissions(participant(), archiveRights)
+                store.change(profile(), Change.Wallet(null, "Cash", 0L, MoneyUnit.USD))
+                sync()
+            }
+            "archiveOwner" -> {
+                oppositeArchives(owner = true)
+                sync()
+            }
+            "archiveReset" -> {
+                sync()
+                verifyArchives(1, participant())
+                val p = profile()
+                store.change(p, Change.ArchiveWallet(p.accounts.single { it.archived }.id, false))
+                store.change(profile(), Change.Group(p.categories.single { it.archived }.copy(archived = false)))
+                sync()
+            }
+            "namesOwner" -> {
+                sync()
+                verifyArchives(2, participant())
+                matchingNames(owner = true)
+                fault = Fault.AFTER_COMMIT
+                check(runCatching { engine.sync() }.exceptionOrNull() is Interrupted)
+                val token = checkNotNull(db.sync().metadata(pid)?.pendingToken)
+                check(transport.head(pid)?.operation == token && db.journal().pending(pid).size == 1)
+            }
+            "resumeOwner" -> {
+                check(fixture.startsWith("M9-"))
+                val token = checkNotNull(db.sync().metadata(pid)?.pendingToken)
+                val head = checkNotNull(transport.head(pid))
+                check(head.operation == token)
+                sync()
+                check(db.sync().metadata(pid)?.pendingToken == null && transport.head(pid) == head)
+                check(profile().entries.single { it.note.en == "Names owner" }.amount == 175L)
+            }
+            "confirmOwner" -> {
+                sync()
+                verifyBoth(participant())
             }
             "plan" -> publishPlan()
             "dueOwner" -> processDue()
@@ -366,6 +439,59 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
 
     private suspend fun memberPhase(phase: String, member: Participant) {
         when (phase) {
+            "archiveOffline" -> {
+                sync()
+                check(profile().rights == archiveRights && profile().payerId != null)
+                firestore.disableNetwork().await()
+                oppositeArchives(owner = false)
+                check(db.journal().pending(pid).size == 1)
+            }
+            "archiveLocal", "archiveRemote" -> {
+                check(fixture.startsWith("M9-") && db.journal().pending(pid).size == 1)
+                val keepLocal = phase == "archiveLocal"
+                val p = profile()
+                val expected = p.accounts.map { "accounts_${it.id}" } +
+                    p.categories.filter { it.kind == Kind.INCOME }.map { "categories_${it.id}" }
+                val conflict = engine.sync().single()
+                check(conflict.shared && conflict.keys == expected.toSet() && !conflict.renameRequired)
+                engine.resolve(conflict, keepLocal)
+                sync()
+                verifyArchives(if (keepLocal) 1 else 2, member)
+            }
+            "namesOffline" -> {
+                verifyArchives(2, member)
+                firestore.disableNetwork().await()
+                matchingNames(owner = false)
+                check(db.journal().pending(pid).size == 2)
+            }
+            "interruptMember" -> {
+                check(fixture.startsWith("M9-") && db.journal().pending(pid).size == 2)
+                val before = profile()
+                fault = Fault.SECOND_PAGE
+                check(runCatching { engine.sync() }.exceptionOrNull() is Interrupted)
+                val checkpoint = checkNotNull(db.downloads().get(uid, pid))
+                check(checkpoint.rows == 2 && !checkpoint.rowsDone && checkpoint.rowKey.isNotEmpty())
+                check(profile() == before && db.journal().pending(pid).size == 2)
+            }
+            "namesReconcile" -> reconcileNames(member)
+            "confirmMember" -> {
+                verifyBoth(member)
+                sync()
+                verifyBoth(member)
+            }
+            "pendingOffline" -> {
+                verifyBoth(member)
+                firestore.disableNetwork().await()
+                expense("Pending private", 50L, "Cash", "Guest payer")
+                check(db.journal().pending(pid).size == 1)
+            }
+            "delayRevoke", "delayReplace", "delayAllow" -> {
+                check(fixture.startsWith("M9-"))
+                sync()
+                val p = profile()
+                check(p.mayExport() && p.id == pid && p.ownerUid == member.owner)
+                delayedExport(context, fixture, phase, db, uid, p, sharing)
+            }
             "export", "refuseExport" -> {
                 check(fixture.startsWith("M9-"))
                 val revoked = phase == "refuseExport"
@@ -460,6 +586,128 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
         }
     }
 
+    private suspend fun expense(
+        label: String, amount: Long, wallet: String, payer: String?, group: String? = null
+    ) {
+        val p = profile()
+        val original = p.entries.single { it.note.en == "Seed" }
+        val category = if (group == null) original.category else p.activeCategories.single { it.name.en == group }
+        store.change(p, Change.Save(original.copy(
+            id = "", revision = 0, note = LocalName(label), amount = amount, category = category,
+            accountId = p.activeAccounts.single { it.name.en == wallet }.id,
+            memberId = if (payer == null) original.memberId else p.activeMembers.single { it.name.en == payer }.id
+        )))
+    }
+
+    // Both writers start on the same generation. The member closes its process with
+    // an offline edit. The owner then commits the complementary archive and expense.
+    private suspend fun oppositeArchives(owner: Boolean) {
+        val p = profile()
+        check(fixture.startsWith("M9-") && p.activeAccounts.size == 2)
+        val round = when (p.entries.size) {
+            1 -> 1
+            3 -> 2
+            else -> error("Unexpected prior round")
+        }
+        val wallet = p.activeAccounts.single { it.name.en == if (owner) "Card" else "Cash" }
+        val symbol = if (owner) Symbol.SALARY else Symbol.OTHER_INCOME
+        val category = p.activeCategories.single { it.icon == symbol }
+        store.change(p, Change.ArchiveWallet(wallet.id, true))
+        store.change(profile(), Change.Group(category.copy(archived = true)))
+        if (owner) expense("Owner $round", 75L, "Cash", null)
+        else expense("Member $round", 125L, "Card", "Guest payer")
+    }
+
+    private suspend fun verifyArchives(round: Int, member: Participant) {
+        val p = profile()
+        check(fixture.startsWith("M9-") && member.rights == archiveRights)
+        check(p.activeAccounts.single().name.en == if (round == 1) "Card" else "Cash")
+        val symbol = if (round == 1) Symbol.SALARY else Symbol.OTHER_INCOME
+        check(p.activeCategories.single { it.kind == Kind.INCOME }.icon == symbol)
+        check(p.entries.size == 1 + round * 2 && p.balances[MoneyUnit.USD] == 9_900L - round * 200L)
+        verifyReceipt("Seed", 100L, "Card", member.owner)
+        for (n in 1..round) {
+            verifyReceipt("Owner $n", 75L, "Cash", member.owner)
+            verifyReceipt("Member $n", 125L, "Card", member.uid)
+        }
+    }
+
+    private suspend fun verifyReceipt(note: String, amount: Long, wallet: String, actor: String): Entry {
+        val p = profile()
+        val entry = p.entries.single { it.note.en == note }
+        check(entry.amount == amount && entry.accountId == p.accounts.single { it.name.en == wallet }.id)
+        val receipt = db.journal().history(pid, entry.id).first().single { it.generation > 0 }
+        check(receipt.actor == actor && receipt.beforeJson == null && receipt.profileId == pid)
+        val row = receipt.afterJson.fields()
+        check(row["id"] == entry.id && row["amount"] == amount && row["accountId"] == entry.accountId)
+        check(row["categoryId"] == entry.category.id && row["payerId"] == entry.memberId && row["note"] == note)
+        return entry
+    }
+
+    private suspend fun matchingNames(owner: Boolean) {
+        val name = if (owner) "Project" else "PROJECT"
+        store.change(profile(), Change.Wallet(null, name, 0L, MoneyUnit.USD))
+        store.change(profile(), Change.Payer(null, name))
+        store.change(profile(), Change.Group(Category("", Kind.EXPENSE, LocalName(name), Symbol.HOME, Symbol.HOME)))
+        if (owner) expense("Names owner", 175L, name, name, name)
+        else {
+            expense("Names member", 225L, name, name, name)
+            expense("Independent", 25L, "Cash", "Guest payer")
+        }
+    }
+
+    private suspend fun reconcileNames(member: Participant) {
+        check(fixture.startsWith("M9-"))
+        val checkpoint = checkNotNull(db.downloads().get(uid, pid))
+        check(checkpoint.rows == 2 && !checkpoint.rowsDone)
+        expectedResume = Cursor(checkpoint.rowAfter, checkpoint.rowKey)
+        val pending = db.journal().pending(pid)
+        check(pending.size == 2)
+        val remaining = mutableSetOf("accounts", "categories", "members")
+        val original = profile().entries.single { it.note.en == "Names member" }
+        repeat(3) {
+            val conflict = engine.sync().single()
+            check(conflict.renameRequired && conflict.shared && conflict.keys.size == 2 && expectedResume == null)
+            val table = conflict.keys.map { it.substringBefore('_') }.distinct().single()
+            check(remaining.remove(table))
+            val p = profile()
+            val change = when (table) {
+                "accounts" -> Change.Wallet(original.accountId, "Guest project", 0L, MoneyUnit.USD)
+                "categories" -> Change.Group(original.category.copy(name = LocalName("Guest project")))
+                "members" -> Change.Payer(original.memberId, "Guest project")
+                else -> error("Unexpected collision")
+            }
+            store.change(p, change)
+            check(db.journal().pending(pid) == pending)
+        }
+        sync()
+        check(db.downloads().get(uid, pid) == null)
+        verifyBoth(member)
+    }
+
+    private suspend fun verifyBoth(member: Participant) {
+        check(fixture.startsWith("M9-"))
+        val p = profile()
+        check(p.entries.size == 8 && p.trash.isEmpty() && db.journal().pending(pid).isEmpty())
+        check(p.balances[MoneyUnit.USD] == 9_075L)
+        val balances = p.accounts.associate { it.name.en to p.accountBalance(it.id) }
+        check(balances == mapOf("Card" to 9_650L, "Cash" to -175L, "Project" to -175L, "Guest project" to -225L))
+        check(p.accounts.single { it.archived }.name.en == "Card")
+        check(p.categories.single { it.archived }.icon == Symbol.SALARY)
+        verifyReceipt("Seed", 100L, "Card", member.owner)
+        for (n in 1..2) {
+            verifyReceipt("Owner $n", 75L, "Cash", member.owner)
+            verifyReceipt("Member $n", 125L, "Card", member.uid)
+        }
+        verifyReceipt("Independent", 25L, "Cash", member.uid)
+        val owner = verifyReceipt("Names owner", 175L, "Project", member.owner)
+        val guest = verifyReceipt("Names member", 225L, "Guest project", member.uid)
+        for ((e, label) in listOf(owner to "Project", guest to "Guest project")) {
+            check(e.category.name.en == label && e.memberId == p.members.single { it.name.en == label }.id)
+        }
+        check(db.journal().portableHistory(pid).count { it.generation > 0 } == 8)
+    }
+
     private suspend fun permissionDenied(block: suspend () -> Unit) {
         val error = runCatching { block() }.exceptionOrNull()
         check(error is FirebaseFirestoreException && error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED)
@@ -476,7 +724,13 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
             override suspend fun rowPage(id: String, head: Head, since: Long, after: Cursor?, limit: Int): Page<Records> {
                 require(id == pid)
                 // Exercise real generation ties on a tiny fixture without large live traffic.
-                return source.rowPage(id, head, since, after, minOf(6, limit)).also { page ->
+                expectedResume?.let {
+                    check(after == it)
+                    expectedResume = null
+                }
+                if (fault == Fault.SECOND_PAGE && after != null) throw Interrupted()
+                val size = if (fault == Fault.SECOND_PAGE) 2 else 6
+                return source.rowPage(id, head, since, after, minOf(size, limit)).also { page ->
                     page.items["profiles_$pid"]?.let { check(it["name"] == fixture) }
                 }
             }
@@ -517,7 +771,9 @@ private class SharingFixture(context: Context, val db: KeelDatabase, val fixture
 
             override suspend fun push(id: String, base: Long, operation: String, count: Int, changes: Records): Head {
                 require(id == pid && changes.getValue("profiles_$pid")["name"] == fixture)
-                return source.push(id, base, operation, count, changes)
+                val result = source.push(id, base, operation, count, changes)
+                if (fault == Fault.AFTER_COMMIT) throw Interrupted()
+                return result
             }
         }
         return SyncEngine(db, uid, remote) { auth.currentUser?.uid == uid }

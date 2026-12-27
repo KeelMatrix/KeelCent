@@ -184,4 +184,11 @@ Use only isolated fixtures. `ui/QualityScreensTest.kt` renders the synthetic scr
 
 For a live export revocation check, use the two-account protocol with a unique `M9-validation-[0-9a-f]{16}` profile through acceptance. Keep the new member a viewer. Run `allowExport` on debug, `export` on debug2, `revokeExport` on debug, `refuseExport` on debug2 and `endExport` on debug. The final step removes the test membership. Preserve the owner profile. Keep file contents, identities, codes and private transfer files out of logs.
 
+For the longer two-account checks, follow the same protocol through `accept` on a new synthetic M9 profile. Use debug for the owner and debug2 for the participant. Start each phase in a new instrumentation process using the same fixture and ID.
+
+1. Run owner `allowExport`, participant `export` and `delayAllow`. Start participant `delayRevoke` asynchronously. When the private participant marker `files/<fixture>-delayRevoke.ready` exists, run owner `revokeExport`, create `files/<fixture>-delayRevoke.continue` in that sandbox and wait for the test to finish. The deadline is 90 seconds. Run participant `refuseExport` and owner `allowExport`. Repeat the two-process sequence with `delayReplace` and owner `replaceExport`. Run owner `revokeExport`. The test requires zero destination bytes after either change and removes its own unpublished file.
+2. Owner `archiveSetup`, participant `archiveOffline`, owner `archiveOwner`, participant `archiveLocal`, owner `archiveReset`. Repeat the offline and owner phases and use participant `archiveRemote`.
+3. Participant `namesOffline`, owner `namesOwner` and `resumeOwner`, participant `interruptMember` and `namesReconcile`, owner `confirmOwner`, participant `confirmMember`. Check all eight receipts and both reopened workspaces before revoking.
+4. Participant `pendingOffline`, owner `endExport`, participant `verifyDenied` and `revokedRestart`. Only the test membership ends. Leave the owner fixture and the private pending change intact.
+
 Keep this file current with the source map, interaction contracts and verified commands as the project evolves.

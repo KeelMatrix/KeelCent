@@ -66,15 +66,16 @@ internal fun RevealAmounts(model: KeelViewModel, dismiss: () -> Unit) {
 
 @Composable
 fun KeelApp(model: KeelViewModel) {
+    // Sync and conflict review are reachable even when the last active profile is in Trash.
+    CompositionLocalProvider(
+        LocalPrivacyMask provides model.preferences.masked, LocalReportingDay provides model.today
+    ) { AppContent(model) }
+}
+
+@Composable
+private fun AppContent(model: KeelViewModel) {
     val current = model.current
-    model.files?.let { files ->
-        key(files) {
-            CompositionLocalProvider(LocalPrivacyMask provides model.preferences.masked,
-                LocalReportingDay provides model.today) {
-                FileCenter(model, files)
-            }
-        }
-    }
+    model.files?.let { files -> key(files) { FileCenter(model, files) } }
     if (model.error) AlertDialog(
         onDismissRequest = model::dismissError,
         title = { Text(stringResource(R.string.write_error)) },
@@ -95,9 +96,7 @@ fun KeelApp(model: KeelViewModel) {
             }
         }
     } else key(current.viewerKey, current.id, current.rights) {
-        CompositionLocalProvider(
-            LocalPrivacyMask provides model.preferences.masked, LocalReportingDay provides model.today
-        ) { Workspace(model, current) }
+        Workspace(model, current)
     }
 }
 

@@ -285,6 +285,9 @@ internal fun PlanDatePicker(initial: LocalDate, dismiss: () -> Unit, choose: (Lo
     }
 }
 
+internal fun defaultBudgetEnd(date: LocalDate): LocalDate =
+    minOf(date.plusDays(6), LocalDate.of(9999, 12, 31))
+
 @Composable
 private fun PlanEditor(
     profile: Profile, row: BudgetResult?, date: LocalDate, dismiss: () -> Unit, save: (BudgetPlan) -> Unit
@@ -300,7 +303,7 @@ private fun PlanEditor(
     var categoryId by rememberSaveable { mutableStateOf(original?.categoryId.orEmpty()) }
     var period by rememberSaveable { mutableStateOf(original?.period ?: BudgetPeriod.MONTHLY) }
     var anchor by rememberSaveable { mutableStateOf(row?.from ?: date) }
-    var end by rememberSaveable { mutableStateOf(row?.through ?: date.plusDays(6)) }
+    var end by rememberSaveable { mutableStateOf(row?.through ?: defaultBudgetEnd(date)) }
     var repeating by rememberSaveable { mutableStateOf(original?.repeating ?: true) }
     var rollover by rememberSaveable { mutableStateOf(original?.rollover ?: false) }
     var picker by rememberSaveable { mutableIntStateOf(0) }
@@ -315,7 +318,10 @@ private fun PlanEditor(
     val last = if (period == BudgetPeriod.CUSTOM) end else period.lastDay(first)
     val amount = unit.parse(raw)
     val validRange = first <= last && last.year <= 9999
-    val duplicate = original == null && profile.budgetResults(first).any {
+    val existing = remember(profile, first, enabled) {
+        if (enabled) profile.budgetResults(first) else emptyList()
+    }
+    val duplicate = existing.any {
         it.plan.categoryId.orEmpty() == categoryId && it.plan.period == period &&
             it.from == first && it.through == last && it.plan.unit == unit
     }

@@ -6,6 +6,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BudgetSectionTest {
+    @Test fun newCustomBudgetAlwaysStartsWithASelectableEnd() {
+        val last = java.time.LocalDate.of(9999, 12, 31)
+        assertEquals(last, defaultBudgetEnd(last))
+        assertEquals(last, defaultBudgetEnd(last.minusDays(2)))
+        assertEquals(last.minusDays(1), defaultBudgetEnd(last.minusDays(7)))
+    }
+
     private val month = YearMonth.of(2026, 11)
     private val empty = Finance.create("Travel", MoneyUnit.USD, "Cash", 0L)
     private val food = empty.categories.first { it.icon == Symbol.GROCERIES }

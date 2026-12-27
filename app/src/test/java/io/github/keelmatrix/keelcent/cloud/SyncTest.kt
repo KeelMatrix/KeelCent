@@ -993,6 +993,78 @@ class SyncTest {
         assertEquals(2L, next.attemptedRevision)
     }
 
+    @Test fun collidingWalletNamesDoNotPutIndependentPostingsUpForDeletion() = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val id = paired()
+        val first = a.update(id, Change.Wallet(null, "Cash", 0L, MoneyUnit.USD))
+            .accounts.single { it.name.en == "Cash" }
+        val local = b.update(id, Change.Wallet(null, "CASH", 0L, MoneyUnit.USD))
+        val second = local.accounts.single { it.name.en == "CASH" }
+        val draft = local.entries.single()
+        b.update(id, Change.Save(draft.extra("Independent", 125L)))
+        b.update(id, Change.Save(draft.extra("New wallet", 75L).copy(accountId = second.id)))
+        a.sync()
+        val collision = b.engine.sync().single()
+        assertTrue(collision.renameRequired)
+        assertEquals(setOf("accounts_${first.id}", "accounts_${second.id}"), collision.keys)
+        for (keep in listOf(false, true)) {
+            assertTrue(runCatching { b.engine.resolve(collision, keep) }.isFailure)
+        }
+        b.restart()
+        assertEquals(2, b.db.journal().pending(id).size)
+        b.update(id, Change.Wallet(second.id, "Travel", 0L, MoneyUnit.USD))
+        b.sync()
+        a.sync()
+        for (device in listOf(a, b)) {
+            val profile = device.profile(id)
+            assertEquals(3, profile.accounts.size)
+            assertEquals(3, profile.entries.size)
+            assertEquals(9_050L, profile.balances.getValue(MoneyUnit.USD))
+            assertEquals(second.id, profile.entries.single { it.note.en == "New wallet" }.accountId)
+            assertTrue(device.db.journal().pending(id).isEmpty())
+        }
+    }
+
+    @Test fun opposingArchivesKeepLocalWalletAndIndependentExpense() = competingArchives(true)
+    @Test fun opposingArchivesKeepServerWalletAndIndependentExpense() = competingArchives(false)
+
+    private fun competingArchives(keepLocal: Boolean) = runBlocking(Dispatchers.IO) {
+        remote.journaled = true
+        val id = paired()
+        val renamed = "A".repeat(24) + "💰"
+        a.update(id, Change.Rename(renamed))
+        val start = a.update(id, Change.Wallet(null, "Cash", 0L, MoneyUnit.USD))
+        a.sync()
+        b.sync()
+        val card = start.entries.single().accountId
+        val cash = start.accounts.single { it.id != card }.id
+        val income = start.activeCategories.filter { it.kind == Kind.INCOME }
+        a.update(id, Change.ArchiveWallet(card, true))
+        a.update(id, Change.Group(income.first().copy(archived = true)))
+        b.update(id, Change.ArchiveWallet(cash, true))
+        b.update(id, Change.Group(income.last().copy(archived = true)))
+        b.update(id, Change.Save(start.entries.single().extra("Independent", 125L)))
+        a.sync()
+        val conflict = b.engine.sync().single()
+        assertEquals(setOf("accounts_$card", "accounts_$cash", "categories_${income.first().id}",
+            "categories_${income.last().id}"), conflict.keys)
+        b.engine.resolve(conflict, keepLocal)
+        b.restart()
+        b.sync()
+        a.sync()
+        for (device in listOf(a, b)) {
+            val result = device.profile(id)
+            assertEquals(if (keepLocal) card else cash, result.activeAccounts.single().id)
+            assertEquals(if (keepLocal) income.first().id else income.last().id,
+                result.activeCategories.single { it.kind == Kind.INCOME }.id)
+            assertEquals(9_125L, result.balances.getValue(MoneyUnit.USD))
+            val entry = result.entries.single { it.note.en == "Independent" }
+            assertEquals(1, device.db.journal().history(id, entry.id).first().size)
+        }
+        val copy = b.signedIn.profiles.first().single { it.id != id }
+        assertEquals("A".repeat(24) + " · " + copy.id.take(8), copy.name.en)
+    }
+
     private suspend fun verifyConflict(keepLocal: Boolean) {
         val id = paired()
         suspend fun edit(device: Device, note: String, value: Long) {

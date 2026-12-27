@@ -1,10 +1,12 @@
 package io.github.keelmatrix.keelcent.cloud
 
 import androidx.room.withTransaction
+import io.github.keelmatrix.keelcent.data.DuplicateLedgerName
 import io.github.keelmatrix.keelcent.data.Profile
 import io.github.keelmatrix.keelcent.data.newId
 import io.github.keelmatrix.keelcent.data.budgetPlanId
 import io.github.keelmatrix.keelcent.data.occurrenceId
+import io.github.keelmatrix.keelcent.data.textPrefix
 import java.time.LocalDate
 import io.github.keelmatrix.keelcent.storage.*
 import kotlinx.coroutines.CancellationException
@@ -140,11 +142,21 @@ class SyncEngine(
             val incoming = if (dirty) server.records() else emptyMap()
             val merge = if (dirty) mergeRows(snapshot.records(), incoming, binding.baseline(), queued(id)) else null
             var conflicts = merge?.conflicting.orEmpty()
+            var renameRequired = false
             val candidate = if (merge == null) server else try {
                 merge.rows.snapshot(id)
+            } catch (collision: DuplicateLedgerName) {
+                // These are distinct IDs. Choosing a whole side would orphan references or
+                // discard unrelated pending expenses. Retry after either name is corrected.
+                renameRequired = true
+                val ids = setOf(collision.firstId, collision.secondId)
+                conflicts = merge.rows.keys.filterTo(mutableSetOf()) {
+                    (it.startsWith("accounts_") || it.startsWith("members_") || it.startsWith("categories_")) &&
+                        it.substringAfter('_') in ids
+                }
+                null
             } catch (_: IllegalArgumentException) {
-                // Cross-record incompatibilities (e.g. two archives of the last accounts)
-                // must never replace the valid local ledger.
+                // Other incompatible rows must never replace the valid local ledger.
                 conflicts = merge.rows.keys.filterTo(merge.conflicting.toMutableSet()) { merge.rows[it] != incoming[it] }
                 null
             }
@@ -169,7 +181,7 @@ class SyncEngine(
                 }
             }
             if (conflicts.isNotEmpty() || candidate == null) return Conflict(id, snapshot.domain(),
-                server.domain(), latest.generation, conflicts, binding.sharedOwner != null)
+                server.domain(), latest.generation, conflicts, binding.sharedOwner != null, renameRequired)
         }
         if (snapshot.row.audit.revision != binding.acknowledged) {
             val plan = UploadPlan(binding, snapshot.records(), db.journal().pending(id), remote.journaled,
@@ -283,6 +295,7 @@ class SyncEngine(
     )
 
     suspend fun resolve(conflict: Conflict, keepLocal: Boolean) = writes.withLock {
+        require(!conflict.renameRequired)
         require(!keepLocal || !conflict.committedSlot)
         val id = conflict.profileId
         val head = requireNotNull(remote.heads()[id])
@@ -434,7 +447,7 @@ private fun Snapshot.fork(): Snapshot {
             when {
                 column in refs && value != null -> keys.getValue(value as String)
                 table == "schedules" && column == "paused" -> true
-                table == "profiles" && column == "name" -> "${row.name.take(25)} · ${id.take(8)}"
+                table == "profiles" && column == "name" -> "${row.name.textPrefix(25)} · ${id.take(8)}"
                 table == "profiles" && column == "deletedAt" -> null
                 else -> value
             }

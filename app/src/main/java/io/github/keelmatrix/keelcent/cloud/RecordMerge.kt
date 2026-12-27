@@ -65,6 +65,23 @@ internal fun mergeRows(
         if (changed) conflicts += key
         result[key] = localRow
     }
+    // Each side can archive a different last wallet or root category while remaining
+    // valid on its own. Keep both archive choices in that conflict. Falling back to
+    // every changed row would also discard unrelated pending transactions.
+    val required = result.keys.asSequence().filter {
+        it.startsWith("accounts_") || it.startsWith("categories_") && result.getValue(it)["parentId"] == null
+    }.groupBy { result.getValue(it)["kind"] }
+    for (keys in required.values) {
+        if (keys.any { result.getValue(it)["archivedAt"] == null }) continue
+        for (key in keys) {
+            val mine = local[key] ?: continue
+            val theirs = cloud[key] ?: continue
+            if ((mine["archivedAt"] == null) != (theirs["archivedAt"] == null)) {
+                result[key] = mine
+                conflicts += key
+            }
+        }
+    }
     // A committed skip and a posted entry are mutually exclusive. A competing local
     // operation must remain reviewable and cannot replace a posted or skipped slot.
     for ((key, row) in local) {

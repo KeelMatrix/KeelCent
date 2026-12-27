@@ -51,6 +51,8 @@
     <string name="cl_continue">Continue download</string>
     <string name="cl_review">Review conflict in “%1$s”</string>
     <string name="cl_choose">Resolve conflicting edits</string>
+    <string name="cl_name_collision">Two records have the same name</string>
+    <string name="cl_rename_hint">Both records are safe. Rename one in Settings, then sync again. If you can’t edit it, ask the profile owner to rename it.</string>
     <string name="cl_merge">Independent edits merge automatically. Choose which version to keep for the conflicting records.</string>
     <string name="cl_recovery">As the owner, you will keep a private recovery copy of the other version on this device.</string>
     <string name="cl_shared_history">Unsent transaction edits will be marked in history while you have access to this profile.</string>

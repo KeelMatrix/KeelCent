@@ -3,6 +3,9 @@ package io.github.keelmatrix.keelcent.data
 import java.time.ZoneId
 import kotlin.math.abs
 
+/** Identify the two records without including personal labels in errors or diagnostics. */
+internal class DuplicateLedgerName(val firstId: String, val secondId: String) : IllegalArgumentException()
+
 object Finance {
     fun create(name: String, unit: MoneyUnit, account: String, opening: Long, accountUnit: MoneyUnit = unit): Profile {
         fun starter(icon: Symbol, en: String, ru: String, kind: Kind = Kind.EXPENSE) =
@@ -25,25 +28,30 @@ object Finance {
             emptyMap(), emptyList(), categories, categories.take(5) + categories[8]))
     }
 
-    private fun names(names: List<LocalName>) {
-        val used = mutableSetOf<String>()
-        for (name in names) for (value in setOf(name.en.lowercase(), name.ru.lowercase())) {
-            require(value.isNotBlank() && value == value.trim() && value.length <= 36 && used.add(value))
+    private inline fun <T> names(items: List<T>, id: (T) -> String, label: (T) -> LocalName) {
+        val used = mutableMapOf<String, String>()
+        for (item in items) {
+            val name = label(item)
+            for (value in setOf(name.en.lowercase(), name.ru.lowercase())) {
+                require(value.isNotBlank() && value == value.trim() && value.length <= 36)
+                val first = used.put(value, id(item))
+                if (first != null) throw DuplicateLedgerName(first, id(item))
+            }
         }
     }
 
     fun validate(profile: Profile): Profile = profile.apply {
         require(id.isNotBlank() && revision > 0)
-        names(listOf(name))
-        names(accounts.map { it.name })
-        names(members.map { it.name })
+        names(listOf(this), Profile::id, Profile::name)
+        names(accounts, Account::id, Account::name)
+        names(members, Member::id, Member::name)
         require(activeAccounts.isNotEmpty() && activeMembers.count { it.owner } == 1)
         val wallets = accounts.map { it.id }.toSet()
         val people = members.map { it.id }.toSet()
         val groups = categories.associateBy { it.id }
         require(wallets.size == accounts.size && people.size == members.size && groups.size == categories.size)
         require(wallets.none(String::isBlank) && people.none(String::isBlank) && groups.keys.none(String::isBlank))
-        categories.groupBy { it.kind to it.parentId }.values.forEach { names(it.map(Category::name)) }
+        categories.groupBy { it.kind to it.parentId }.values.forEach { names(it, Category::id, Category::name) }
         categories.forEach { c ->
             require(c.kind != Kind.TRANSFER && c.id != Category.TRANSFER.id)
             c.parentId?.let { parent ->

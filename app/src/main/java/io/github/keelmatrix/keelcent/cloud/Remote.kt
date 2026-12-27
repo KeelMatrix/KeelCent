@@ -35,7 +35,7 @@ interface PagedRemote : Remote {
 }
 
 data class Conflict(val profileId: String, val local: Profile, val remote: Profile, val generation: Long,
-    val keys: Set<String> = emptySet(), val shared: Boolean = false) {
+    val keys: Set<String> = emptySet(), val shared: Boolean = false, val renameRequired: Boolean = false) {
     val committedSlot: Boolean get() = keys.any { key ->
         val id = key.substringAfter('_')
         when (key.substringBefore('_')) {

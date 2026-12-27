@@ -323,6 +323,22 @@ private fun ConflictAction(conflict: Conflict, enabled: Boolean, model: KeelView
         RevealAmounts(model) { reviewing = false }
         return
     }
+    if (reviewing && conflict.renameRequired) {
+        AlertDialog(
+            onDismissRequest = { reviewing = false },
+            title = { Text(stringResource(R.string.cl_name_collision)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ManagementHint(stringResource(R.string.cl_rename_hint))
+                    Differences(conflict)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { reviewing = false }) { Text(stringResource(R.string.close)) }
+            }
+        )
+        return
+    }
     if (reviewing) AlertDialog(
         onDismissRequest = { reviewing = false },
         title = { Text(stringResource(R.string.cl_choose)) },

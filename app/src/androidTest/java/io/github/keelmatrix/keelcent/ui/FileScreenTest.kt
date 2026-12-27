@@ -1,6 +1,9 @@
 package io.github.keelmatrix.keelcent.ui
 
 import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Handler
@@ -58,6 +61,69 @@ class FileScreenTest {
             }
         } finally {
             runner.useDefaultInterceptingActivityFactory()
+        }
+    }
+
+    /** Only the random fixture name may be selected. Never walk the tree of the user's files. */
+    internal fun withLocalDocument(fixture: String, write: Boolean, use: (Uri) -> Unit) {
+        require(fixture.matches(Regex("M8-[a-f0-9]{16}")))
+        val name = "$fixture.json"
+        val initial = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/$fixture")
+        val intent = if (write) createFileIntent(name, null) else
+            androidx.activity.result.contract.ActivityResultContracts.OpenDocument().createIntent(
+                context, arrayOf("application/json", "text/plain", "application/octet-stream"))
+        intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initial)
+        intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        val activity = host()
+        try {
+            val returned = CountDownLatch(1)
+            var picked: Uri? = null
+            val launcher = activity.activityResultRegistry.register(UUID.randomUUID().toString(),
+                androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
+                if (it.resultCode == android.app.Activity.RESULT_OK) picked = it.data?.data
+                returned.countDown()
+            }
+            runner.runOnMainSync { launcher.launch(intent) }
+            val auto = runner.uiAutomation
+            val deadline = android.os.SystemClock.elapsedRealtime() + 45_000
+            var clicked = false
+            // Use an empty test folder without searching unrelated documents.
+            while (!returned.await(250, TimeUnit.MILLISECONDS) && android.os.SystemClock.elapsedRealtime() < deadline) {
+                if (clicked) continue
+                val root = auto.rootInActiveWindow ?: continue
+                if (root.packageName?.toString() !in setOf("com.android.documentsui", "com.google.android.documentsui")) continue
+                val file = root.findAccessibilityNodeInfosByText(fixture).firstOrNull {
+                    if (write) it.isEditable && it.text?.toString() in setOf(name, fixture)
+                    else it.text?.toString() == name && !it.isEditable
+                } ?: continue
+                if (write) {
+                    val button = root.findAccessibilityNodeInfosByViewId("android:id/button1").firstOrNull {
+                        it.isEnabled && it.text?.toString()?.lowercase() in setOf("save", "сохранить")
+                    } ?: continue
+                    clicked = button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                } else {
+                    // DocumentsUI can wrap a title in several non-clickable layouts.
+                    val row = generateSequence(file) { it.parent }
+                        .takeWhile { it.viewIdResourceName?.endsWith(":id/dir_list") != true }
+                        .firstOrNull { it.isClickable && it.isEnabled } ?: continue
+                    clicked = row.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }
+            }
+            runner.runOnMainSync { launcher.unregister() }
+            val uri = checkNotNull(picked) { "No local test document returned" }
+            require(uri.scheme == "content" && uri.authority in setOf(
+                "com.android.externalstorage.documents", "com.android.providers.downloads.documents"))
+            val resolver = context.contentResolver
+            val matches = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null, null, null)?.use {
+                it.moveToFirst() && it.getString(0) == name && (!write || !it.isNull(1) && it.getLong(1) == 0L)
+            }
+            require(matches == true) { "Unexpected fixture name or size" }
+            // The activity owns the temporary URI grant for this operation.
+            use(uri)
+        } finally {
+            runner.runOnMainSync { activity.finish() }
         }
     }
 

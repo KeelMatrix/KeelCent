@@ -21,6 +21,7 @@ import org.junit.runner.RunWith
  * Opt in with phase=write on debug, then phase=read on debug2 after copying just the
  * synthetic cache/invitation-qr/<fixture>.json between package sandboxes. Never opens
  * the app ledger. The private directory is already exposed by the app's FileProvider.
+ * Alternatively use nativePicker=true on both runs with an empty Documents/<fixture> folder.
  */
 @RunWith(AndroidJUnit4::class)
 class DevicePortabilityTest {
@@ -39,17 +40,17 @@ class DevicePortabilityTest {
         require(context.packageName == "io.github.keelmatrix.keelcent.$suffix")
         val name = "$fixture.db"
         require(!context.getDatabasePath(name).exists())
+        val native = args.getString("nativePicker") == "true"
         val file = File(context.cacheDir, "invitation-qr/$fixture.json")
-        if (write) {
+        if (!native && write) {
             val dir = checkNotNull(file.parentFile)
             check(dir.isDirectory || dir.mkdirs())
             check(file.createNewFile())
-        } else {
+        } else if (!native) {
             require(file.isFile && file.length() > 0)
         }
-        val uri = FileProvider.getUriForFile(context, context.packageName + ".invitation-files", file)
         val documents = DocumentIO(context.contentResolver, context.cacheDir)
-        runBlocking(Dispatchers.IO) {
+        fun exercise(uri: android.net.Uri) = runBlocking(Dispatchers.IO) {
             val db = KeelDatabase.open(context, name)
             try {
                 if (write) {
@@ -87,6 +88,12 @@ class DevicePortabilityTest {
                         assertTrue(profile.creators.values.none { it == "source" || it == "recipient" })
                         assertNotEquals(archive.snapshot.domain().schedules.single().id, profile.schedules.single().id)
                         verifyLedger(reopened, profile)
+                        if (native) {
+                            val removed = runCatching {
+                                android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri)
+                            }.getOrDefault(false)
+                            org.junit.Assert.assertTrue("Synthetic document requires local cleanup", removed)
+                        }
                     } finally {
                         reopened.close()
                     }
@@ -96,6 +103,9 @@ class DevicePortabilityTest {
                 context.deleteDatabase(name)
             }
         }
+        if (native) io.github.keelmatrix.keelcent.ui.FileScreenTest().withLocalDocument(fixture, write) {
+            exercise(it)
+        } else exercise(FileProvider.getUriForFile(context, context.packageName + ".invitation-files", file))
     }
 
     private suspend fun verifyLedger(db: KeelDatabase, profile: Profile) {

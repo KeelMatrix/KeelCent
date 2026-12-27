@@ -191,4 +191,11 @@ For the longer two-account checks, follow the same protocol through `accept` on 
 3. Participant `namesOffline`, owner `namesOwner` and `resumeOwner`, participant `interruptMember` and `namesReconcile`, owner `confirmOwner`, participant `confirmMember`. Check all eight receipts and both reopened workspaces before revoking.
 4. Participant `pendingOffline`, owner `endExport`, participant `verifyDenied` and `revokedRestart`. Only the test membership ends. Leave the owner fixture and the private pending change intact.
 
+For a real local picker round trip, choose a new `M8-<16 lowercase hex digits>` for `<fixture>`. Use an unlocked dedicated test user and add `-s <serial>` when necessary. Always verify the name and local destination. Do not select another file.
+
+1. `adb shell mkdir /sdcard/Documents/<fixture>` must succeed on an unused directory.
+2. `adb shell am instrument -w -e class io.github.keelmatrix.keelcent.portability.DevicePortabilityTest -e nativePicker true -e phase write -e fixture <fixture> io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`
+3. Repeat the instrument command with `-e phase read` and the `debug2.test` runner. The test uses the picker grant only while the activity is alive. It validates a fresh local restore across reopen and removes only its validated test document.
+4. `adb shell rmdir /sdcard/Documents/<fixture>` removes the empty test directory. If it fails, investigate without recursive cleanup. The chooser cancellation test is `ui.FileScreenTest#systemDocuments` with `-e systemDocuments true`. The synthetic accessibility check is `ui.QualityScreensTest` with `-e qualityScreens true -e rows 1000`.
+
 Keep this file current with the source map, interaction contracts and verified commands as the project evolves.

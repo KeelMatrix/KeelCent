@@ -220,7 +220,13 @@ class QualityScreensTest {
     }
 
     private fun waitFor(label: String? = null): AccessibilityNodeInfo {
-        repeat(60) { find(label)?.let { return it }; Thread.sleep(100) }
+        repeat(60) { retry ->
+            // UiAutomation can keep the previous Compose tree after a fast screen change.
+            if (retry > 0 && retry % 5 == 0 && android.os.Build.VERSION.SDK_INT >= 34)
+                runner.uiAutomation.clearCache()
+            find(label)?.let { return it }
+            Thread.sleep(100)
+        }
         error("Missing synthetic control $label")
     }
 
@@ -236,6 +242,8 @@ class QualityScreensTest {
         waitFor(label)
         runner.waitForIdleSync()
         Thread.sleep(350)
+        // A persistent tab label can match both screens. Refresh before negative assertions too.
+        if (android.os.Build.VERSION.SDK_INT >= 34) runner.uiAutomation.clearCache()
         waitFor(label)
         if (args.getString("capture") != "true") return
         val view = activity.window.decorView

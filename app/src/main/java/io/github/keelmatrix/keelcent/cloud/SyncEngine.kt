@@ -53,6 +53,7 @@ class SyncEngine(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (e.isQuotaFailure()) throw PartialSync(conflicts, e)
                 // One unavailable profile must not block other profiles.
                 error = e
             }
@@ -78,13 +79,15 @@ class SyncEngine(
         if (current == null) {
             val server = requireNotNull(offered)
             check(server.count != INITIAL_UPLOAD_COUNT)
-            val incoming = download(id, server)
-            val log = remote.events(id, 0, server.generation)
+            val initial = receive(id, server)
+            val incoming = initial.snapshot
+            val accepted = Binding(id, uid, true).withGrant(initial.head.member).accepted(initial.head, incoming)
             db.withTransaction {
                 check(active() && links.profile(id) == null)
                 install(incoming)
-                log.forEach { db.journal().add(it) }
-                links.put(Binding(id, uid, true).withGrant(server.member).accepted(server, incoming))
+                initial.finish(db)
+                links.put(accepted)
+                check(active())
             }
             return null
         }
@@ -127,14 +130,10 @@ class SyncEngine(
         val dirty = snapshot.row.audit.revision != binding.acknowledged
         if (head != null && generation > binding.generation) {
             check(head.count != INITIAL_UPLOAD_COUNT)
-            val server = if (dirty) download(id, head) else {
-                val delta = remote.rows(id, head, binding.generation)
-                val rows = (snapshot.records() + delta).filterValues { it.isNotEmpty() }
-                require(rows.size == head.count)
-                rows.snapshot(id)
-            }
-            val log = remote.events(id, binding.historyCursor, generation)
-            val incoming = server.records()
+            val received = receive(id, head, binding, snapshot)
+            val latest = received.head
+            val server = received.snapshot
+            val incoming = if (dirty) server.records() else emptyMap()
             val merge = if (dirty) mergeRows(snapshot.records(), incoming, binding.baseline(), queued(id)) else null
             var conflicts = merge?.conflicting.orEmpty()
             val candidate = if (merge == null) server else try {
@@ -145,29 +144,30 @@ class SyncEngine(
                 conflicts = merge.rows.keys.filterTo(merge.conflicting.toMutableSet()) { merge.rows[it] != incoming[it] }
                 null
             }
+            val accepted = if (candidate != null && conflicts.isEmpty()) binding.accepted(latest, server) else null
             db.withTransaction {
                 requireUnchanged(binding, snapshot)
                 if (conflicts.isNotEmpty() || candidate == null) {
-                    if (binding.conflictAt != generation) links.put(binding.copy(conflictAt = generation))
+                    if (binding.conflictAt != latest.generation) links.put(binding.copy(conflictAt = latest.generation))
                 } else {
-                    log.forEach { db.journal().add(it) }
                     merge?.retireConverged(id)
                     val applied = candidate.after(snapshot)
                     install(applied, snapshot)
-                    val accepted = binding.accepted(head, server)
-                    val outstanding = applied.records().fingerprints() != server.records().fingerprints() ||
-                        db.journal().pending(id).isNotEmpty()
-                    binding = accepted.copy(acknowledged = if (outstanding) 0 else applied.row.audit.revision)
+                    received.finish(db)
+                    val outstanding = dirty && (applied.records().fingerprints() != incoming.fingerprints() ||
+                        db.journal().hasPending(id))
+                    binding = checkNotNull(accepted).copy(acknowledged = if (outstanding) 0 else applied.row.audit.revision)
                     links.put(binding)
+                    check(active())
                     snapshot = applied
                 }
             }
             if (conflicts.isNotEmpty() || candidate == null) return Conflict(id, snapshot.domain(),
-                server.domain(), generation, conflicts, binding.sharedOwner != null)
+                server.domain(), latest.generation, conflicts, binding.sharedOwner != null)
         }
         if (snapshot.row.audit.revision != binding.acknowledged) {
             val plan = UploadPlan(binding, snapshot.records(), db.journal().pending(id), remote.journaled,
-                snapshot.row.audit.revision)
+                snapshot.row.audit.revision, paged = remote is PagedRemote)
             do {
                 binding = upload(binding, snapshot, plan)
             } while (snapshot.row.audit.revision != binding.acknowledged)
@@ -175,10 +175,13 @@ class SyncEngine(
         return null
     }
 
-    private suspend fun download(id: String, head: Head): Snapshot {
-        val full = remote.rows(id, head, 0).filterValues { it.isNotEmpty() }
-        check(full.size == head.count)
-        return full.snapshot(id)
+    private suspend fun receive(id: String, head: Head, binding: Binding? = null, local: Snapshot? = null): Incoming {
+        if (remote is PagedRemote) return DownloadEngine(db, uid, remote, active).fetch(id, head, binding, local)
+        val clean = local != null && binding != null && local.row.audit.revision == binding.acknowledged
+        val delta = remote.rows(id, head, if (clean) checkNotNull(binding).generation else 0)
+        val rows = (if (clean) checkNotNull(local).records() + delta else delta).filterValues { it.isNotEmpty() }
+        require(rows.size == head.count)
+        return Incoming(head, rows.snapshot(id), remote.events(id, binding?.historyCursor ?: 0L, head.generation))
     }
 
     private suspend fun upload(binding: Binding, snapshot: Snapshot, plan: UploadPlan): Binding {
@@ -194,7 +197,9 @@ class SyncEngine(
             if (binding != uploading) links.beginAttempt(id, token, batch.attemptedRevision, batch.delta, sequences)
         }
         check(active())
-        val next = remote.push(id, binding.generation, token, batch.count, batch.changes)
+        val next = if (batch.fresh && remote is PagedRemote)
+            remote.pushFresh(id, binding.generation, token, batch.count, batch.changes)
+        else remote.push(id, binding.generation, token, batch.count, batch.changes)
         return acknowledge(uploading, next, plan = plan)
     }
 
@@ -261,7 +266,12 @@ class SyncEngine(
 
     private fun Binding.accepted(head: Head, snapshot: Snapshot) = copy(
         generation = head.generation, acknowledged = snapshot.row.audit.revision,
-        stamps = snapshot.records().fingerprints().encoded(), pendingToken = null, attempted = 0,
+        stamps = buildString {
+            append(snapshot.records(includeEntries = false).fingerprints().encoded())
+            for (entry in snapshot.entries) {
+                append("\nentries_").append(entry.id).append(':').append(entry.fields().fingerprint())
+            }
+        }, pendingToken = null, attempted = 0,
         attemptedStamps = "", attemptedEvents = null, historyCursor = head.generation,
         successAt = System.currentTimeMillis(), conflictAt = null
     )
@@ -271,9 +281,12 @@ class SyncEngine(
         val id = conflict.profileId
         val head = requireNotNull(remote.heads()[id])
         check(active() && head.generation == conflict.generation)
-        val server = download(id, head)
         val original = requireNotNull(links.binding(id))
-        val events = remote.events(id, original.historyCursor, head.generation)
+        check(original.uid == uid && !original.blocked && original.conflictAt == head.generation)
+        val prior = db.withTransaction { dao.read(requireNotNull(links.profile(id))) }
+        val received = receive(id, head, original, prior)
+        check(received.head == head)
+        val server = received.snapshot
         db.withTransaction {
             check(original.uid == uid && !original.blocked && original.conflictAt == head.generation)
             val local = dao.read(requireNotNull(links.profile(id)))
@@ -283,7 +296,7 @@ class SyncEngine(
             val merge = mergeRows(local.records(), incoming, original.baseline(), queued(id))
             merge.retireConverged(id)
             val combined = merge.rows.toMutableMap()
-            events.forEach { db.journal().add(it) }
+            received.finish(db)
             for (key in conflict.keys) {
                 val old = incoming[key]
                 if (key.startsWith("entries_")) db.journal().supersede(id, key.substringAfter('_'))
@@ -307,6 +320,7 @@ class SyncEngine(
             val pending = applied.records().fingerprints() != incoming.fingerprints() ||
                 db.journal().pending(id).isNotEmpty()
             links.put(original.accepted(head, server).copy(acknowledged = if (pending) 0 else applied.row.audit.revision))
+            check(active())
         }
     }
 
@@ -380,7 +394,7 @@ class SyncEngine(
         s.plans.forEach { dao.addPlan(it) }
         s.schedules.forEach { dao.addSchedule(it) }
         s.skips.forEach { dao.addSkip(it) }
-        s.entries.forEach { links.addEntry(it) }
+        s.entries.chunked(500).forEach { db.restores().addEntries(it) }
         s.budgets.forEach { links.addBudget(it) }
         s.favorites.forEach { links.addFavorite(it) }
         dao.read(s.row).domain()

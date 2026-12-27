@@ -113,6 +113,7 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     fun signOut() = session.login(null)
     fun pauseSync(paused: Boolean) = session.pause(paused)
     fun manualSync() = session.manual()
+    fun retryCapacity() = session.retryCapacity()
     fun claim(profile: Profile) = write {
         val owner = sessionKey
         repository.claim(profile)

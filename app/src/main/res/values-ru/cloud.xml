@@ -38,6 +38,17 @@
     <string name="cl_auto">Автосинхронизация</string>
     <string name="cl_paused_hint">Изменения остаются на устройстве до ручной синхронизации или включения автосинхронизации.</string>
     <string name="cl_now">Синхронизировать</string>
+    <string name="cl_quota">Достигнут лимит облачной базы</string>
+    <string name="cl_quota_hint">Синхронизация ждёт восстановления квоты Firestore. Можно продолжать работу без сети. Временное ограничение может сняться раньше.</string>
+    <string name="cl_quota_retry">Следующая автоматическая попытка — с %1$s при наличии сети.</string>
+    <string name="cl_quota_check">Проверить доступность</string>
+    <string name="cl_download">Загрузка профиля</string>
+    <string name="cl_download_rows">Сохранено записей · %1$d</string>
+    <string name="cl_download_total">Сохранено записей · %1$d из %2$d</string>
+    <string name="cl_download_history">Сохранено событий истории · %1$d</string>
+    <string name="cl_download_hint">Прогресс сохранён. До проверки загруженных данных отображаются текущие остатки.</string>
+    <string name="cl_stop">Остановить и сохранить прогресс</string>
+    <string name="cl_continue">Продолжить загрузку</string>
     <string name="cl_review">Конфликт в профиле «%1$s»</string>
     <string name="cl_choose">Устранение конфликта</string>
     <string name="cl_merge">Независимые изменения объединяются автоматически. Выберите версию для конфликтующих записей.</string>

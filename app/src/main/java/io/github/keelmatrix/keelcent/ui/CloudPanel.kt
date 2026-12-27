@@ -80,9 +80,11 @@ fun CloudPanel(model: KeelViewModel, compact: Boolean = false, hideEmail: Boolea
         val profile = model.current
         val summary = when {
             (status.storedConflicts > 0 || status.conflicts.isNotEmpty()) -> R.string.cl_conflict
+            status.retryAt != null -> R.string.cl_quota
             status.paused -> R.string.cl_paused
             status.offline -> R.string.cl_offline
             status.failed -> R.string.cl_failed
+            status.download != null -> R.string.cl_download
             status.syncing -> R.string.cl_syncing
             status.pending > 0 -> R.string.cl_pending
             profile != null && profile.id !in status.linked -> R.string.cl_local_profile
@@ -94,8 +96,9 @@ fun CloudPanel(model: KeelViewModel, compact: Boolean = false, hideEmail: Boolea
                 val attention = (status.storedConflicts > 0 || status.conflicts.isNotEmpty()) || status.failed
                 val symbol = when {
                     attention -> Icons.Rounded.SyncProblem
+                    status.retryAt != null -> Icons.Rounded.Schedule
                     status.paused || status.offline -> Icons.Rounded.CloudOff
-                    status.syncing || status.pending > 0 -> Icons.Rounded.Sync
+                    status.download != null || status.syncing || status.pending > 0 -> Icons.Rounded.Sync
                     profile != null && profile.id !in status.linked -> Icons.Rounded.CloudQueue
                     else -> Icons.Rounded.CloudDone
                 }
@@ -134,14 +137,14 @@ fun CloudPanel(model: KeelViewModel, compact: Boolean = false, hideEmail: Boolea
                     Text(email, fontWeight = FontWeight.SemiBold)
                     if (status.admin) ManagementHint(stringResource(R.string.cl_admin))
                     if (compact) CollaborationAction(model)
-                    if (profile != null) {
+                    if (profile != null && status.retryAt == null) {
                         Association(model, profile, status, email)
                     }
                     DeviceProfileClaim(model, email)
                     SyncActions(model, status)
                     for (conflict in status.conflicts) {
                         if (conflict.visibleIn(model.profiles)) key(conflict.profileId) {
-                            ConflictAction(conflict, !model.busy && !status.syncing, model)
+                            ConflictAction(conflict, !model.busy && !status.syncing && status.retryAt == null, model)
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -262,6 +265,27 @@ private fun SyncActions(model: KeelViewModel, status: CloudStatus) {
     } ?: stringResource(R.string.cl_never)
     ManagementHint(stringResource(R.string.cl_last, last))
     ManagementHint(stringResource(R.string.cl_counts, status.pending, maxOf(status.storedConflicts, status.conflicts.size)))
+    status.retryAt?.let { at ->
+        val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale).format(Date(at))
+        Text(stringResource(R.string.cl_quota), color = MaterialTheme.colorScheme.secondary,
+            style = MaterialTheme.typography.titleSmall)
+        ManagementHint(stringResource(R.string.cl_quota_hint))
+        if (!status.paused) ManagementHint(stringResource(R.string.cl_quota_retry, date))
+    }
+    status.download?.let { progress ->
+        Text(stringResource(R.string.cl_download), style = MaterialTheme.typography.titleSmall)
+        if (!LocalPrivacyMask.current) {
+            val total = progress.total
+            ManagementHint(if (total == null) stringResource(R.string.cl_download_rows, progress.rows)
+                else stringResource(R.string.cl_download_total, progress.rows, total))
+            if (total != null && total > 0 && !progress.rowsDone) {
+                LinearProgressIndicator(progress = { progress.rows.toFloat() / total },
+                    modifier = Modifier.fillMaxWidth())
+            }
+            ManagementHint(stringResource(R.string.cl_download_history, progress.events))
+        }
+        ManagementHint(stringResource(R.string.cl_download_hint))
+    }
     if (status.offline) ManagementHint(stringResource(R.string.cl_offline))
     if (status.failed) Text(stringResource(R.string.cl_failed_hint), color = MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodyMedium)
@@ -272,9 +296,18 @@ private fun SyncActions(model: KeelViewModel, status: CloudStatus) {
             modifier = Modifier.semantics { contentDescription = autoLabel })
     }
     if (status.paused) ManagementHint(stringResource(R.string.cl_paused_hint))
-    if (status.syncing) LinearProgressIndicator(Modifier.fillMaxWidth())
-    ManagementAction(if (status.syncing) R.string.cl_syncing else R.string.cl_now, Icons.Rounded.Sync,
-        !status.syncing && !model.busy) { model.manualSync() }
+    if (status.syncing) {
+        if (status.download?.let { !it.rowsDone && it.total != null && !LocalPrivacyMask.current } != true)
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        ManagementAction(R.string.cl_stop, Icons.Rounded.Pause, true) { model.pauseSync(true) }
+    } else if (status.retryAt != null) {
+        ManagementAction(R.string.cl_quota_check, Icons.Rounded.Sync, !model.busy && !status.offline) {
+            model.retryCapacity()
+        }
+    } else {
+        ManagementAction(if (status.download == null) R.string.cl_now else R.string.cl_continue,
+            Icons.Rounded.Sync, !model.busy) { model.manualSync() }
+    }
 }
 
 @Composable

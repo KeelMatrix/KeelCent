@@ -14,7 +14,7 @@ private fun Fields.audit() = Audit(
     getValue("revision") as Long, getValue("deletedAt") as Long?
 )
 
-internal fun Snapshot.records(): Records {
+internal fun Snapshot.records(includeEntries: Boolean = true): Records {
     val result = linkedMapOf<String, Fields>()
     row.let { item ->
         result.put("profiles_${item.id}", item.audit.fields() + mapOf(
@@ -59,7 +59,7 @@ internal fun Snapshot.records(): Records {
             "archivedAt" to item.archivedAt
         ))
     }
-    entries.forEach { item ->
+    if (includeEntries) entries.forEach { item ->
         result.put("entries_${item.id}", item.fields())
     }
     budgets.forEach { item ->
@@ -136,7 +136,31 @@ internal fun Snapshot.records(): Records {
 
 private fun Fields.int(key: String) = Math.toIntExact(getValue(key) as Long)
 
-internal fun Records.snapshot(id: String): Snapshot {
+internal fun Fields.entryRow(): EntryRow {
+    val r = this
+    return EntryRow(
+        id = r.getValue("id") as String,
+        profileId = r.getValue("profileId") as String,
+        kind = r.getValue("kind") as String,
+        amount = r.getValue("amount") as Long,
+        currency = r.getValue("currency") as String,
+        categoryId = r.getValue("categoryId") as String?,
+        accountId = r.getValue("accountId") as String,
+        toAccountId = r.getValue("toAccountId") as String?,
+        payerId = r.getValue("payerId") as String,
+        localDay = r.getValue("localDay") as Long,
+        nanoOfDay = r.getValue("nanoOfDay") as Long,
+        zone = r.getValue("zone") as String,
+        note = r.getValue("note") as String,
+        scale = r.int("scale"),
+        quotes = r.getValue("quotes") as String,
+        scheduleId = r["scheduleId"] as String?,
+        scheduledDay = r["scheduledDay"] as Long?,
+        audit = r.audit()
+    )
+}
+
+internal fun Records.snapshot(id: String, postings: List<EntryRow>? = null): Snapshot {
     for ((key, fields) in this) {
         require(key.substringAfter('_') == fields["id"])
         require(if (key.startsWith("profiles_")) fields["id"] == id else fields["profileId"] == id)
@@ -189,28 +213,7 @@ internal fun Records.snapshot(id: String): Snapshot {
             audit = r.audit()
         )
     }
-    val entries = rows("entries").map { r ->
-        EntryRow(
-            id = r.getValue("id") as String,
-            profileId = r.getValue("profileId") as String,
-            kind = r.getValue("kind") as String,
-            amount = r.getValue("amount") as Long,
-            currency = r.getValue("currency") as String,
-            categoryId = r.getValue("categoryId") as String?,
-            accountId = r.getValue("accountId") as String,
-            toAccountId = r.getValue("toAccountId") as String?,
-            payerId = r.getValue("payerId") as String,
-            localDay = r.getValue("localDay") as Long,
-            nanoOfDay = r.getValue("nanoOfDay") as Long,
-            zone = r.getValue("zone") as String,
-            note = r.getValue("note") as String,
-            scale = r.int("scale"),
-            quotes = r.getValue("quotes") as String,
-            scheduleId = r["scheduleId"] as String?,
-            scheduledDay = r["scheduledDay"] as Long?,
-            audit = r.audit()
-        )
-    }
+    val entries = postings ?: rows("entries").map { it.entryRow() }
     val budgets = rows("budgets").map { r ->
         BudgetRow(
             id = r.getValue("id") as String,
@@ -286,7 +289,7 @@ internal fun Records.snapshot(id: String): Snapshot {
         )
     }
     val result = Snapshot(profiles.single(), accounts, members, categories, entries, budgets, favorites, plans, schedules, skips)
-    require(result.records() == this)
+    require(result.records(includeEntries = postings == null) == this)
     result.domain()
     return result
 }

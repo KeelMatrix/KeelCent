@@ -38,6 +38,17 @@
     <string name="cl_auto">Automatic sync</string>
     <string name="cl_paused_hint">Changes stay on this device until you sync manually or resume automatic sync.</string>
     <string name="cl_now">Sync now</string>
+    <string name="cl_quota">Cloud capacity limit reached</string>
+    <string name="cl_quota_hint">Sync is waiting for Firestore capacity. Keep recording offline. A temporary limit may clear sooner.</string>
+    <string name="cl_quota_retry">Next automatic attempt from %1$s, when connected.</string>
+    <string name="cl_quota_check">Check capacity now</string>
+    <string name="cl_download">Profile download</string>
+    <string name="cl_download_rows">Records saved · %1$d</string>
+    <string name="cl_download_total">Records saved · %1$d of %2$d</string>
+    <string name="cl_download_history">History events saved · %1$d</string>
+    <string name="cl_download_hint">Progress is saved. Current balances stay visible until the download passes validation.</string>
+    <string name="cl_stop">Stop and keep progress</string>
+    <string name="cl_continue">Continue download</string>
     <string name="cl_review">Review conflict in “%1$s”</string>
     <string name="cl_choose">Resolve conflicting edits</string>
     <string name="cl_merge">Independent edits merge automatically. Choose which version to keep for the conflicting records.</string>

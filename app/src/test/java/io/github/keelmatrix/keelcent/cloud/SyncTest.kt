@@ -1031,7 +1031,8 @@ class SyncTest {
 }
 
 /** Models per-row generations, compare-and-set and a lost response *after* an atomic commit. */
-private class RecordingRemote : Remote {
+internal class RecordingRemote : Remote {
+    fun versioned(id: String): Map<String, Pair<Long, Fields>> = records.getValue(id).toMap()
     data class Pull(val since: Long, val keys: Set<String>)
     private val heads = MutableStateFlow<Map<String, Head>>(emptyMap())
     private val records = mutableMapOf<String, MutableMap<String, Pair<Long, Fields>>>()

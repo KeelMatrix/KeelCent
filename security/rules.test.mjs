@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing'
 import {
-  collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, query,
+  collection, deleteDoc, doc, documentId, getDocFromServer, getDocsFromServer, limit, orderBy, query, startAfter,
   serverTimestamp, setDoc, setLogLevel, Timestamp, updateDoc, where, writeBatch
 } from 'firebase/firestore'
 
@@ -682,13 +682,93 @@ test('EXPORT cannot grant read access, writes, delegation or access to a second 
   }
 })
 
+const postings = count => Array.from({ length: count }, (_, i) => ({
+  kind: 'entries', id: randomUUID(), fields: {
+    ...expense, accountId: randomUUID(), payerId: randomUUID(), categoryId: randomUUID(),
+    ...(i % 2 === 0 ? { kind: 'TRANSFER', categoryId: null, toAccountId: randomUUID() } : {})
+  }
+}))
+
 test('maximum planned metadata plus ordinary receipt batch fits rules access budgets', async () => {
   const pid = await seed()
-  await share(pid, ['VIEW', 'CREATE', 'ACCOUNTS'])
+  await share(pid, ['VIEW', 'CREATE', 'EDIT_OWN', 'ACCOUNTS'])
   const rows = Array.from({ length: 64 }, () => ({ kind: 'accounts', fields: wallet }))
-  for (let i = 0; i < 3; i++) rows.push({ kind: 'entries', fields: expense })
+  const added = postings(4)
+  rows.push(...added)
   await assertSucceeds(upload(guest, { pid, by: 'guest', generation: 2, rows }))
-  assert.equal((await getDocsFromServer(collection(admin, pathOf(pid) + '/events'))).size, 3)
+  const events = await getDocsFromServer(collection(admin, pathOf(pid) + '/events'))
+  const head = await getDocFromServer(header(admin, pid))
+  assert.equal(events.size, added.length)
+  for (const receipt of events.docs) {
+    assert.equal(receipt.data().before, null)
+    assert.equal(receipt.data().operation, head.data().operation)
+    assert.ok(receipt.data().at.isEqual(head.data().updatedAt))
+  }
+  const edits = added.map(row => ({ ...row, fields: { ...row.fields, revision: 2, note: 'Edited' } }))
+  // A blind create for a previously committed ID cannot claim a null before-image, even with EDIT_OWN.
+  await assertFails(upload(guest, { pid, by: 'guest', generation: 3, rows: edits }))
+  edits.forEach((row, i) => { row.before = transaction(pid, row.id, added[i].fields) })
+  await assertSucceeds(upload(guest, { pid, by: 'guest', generation: 3, rows: edits }))
+})
+
+test('initial staged batch fits the rule budget and requires distinct immutable receipts', async () => {
+  const pid = randomUUID()
+  const rows = Array.from({ length: 64 }, () => ({ kind: 'accounts', fields: wallet }))
+  rows.push(...postings(4))
+  const head = { count: 2147483647 }
+  await assertFails(upload(admin, { pid, head, rows: rows.map((r, i) => i === 66 ? { ...r, event: null } : r) }))
+  await assertSucceeds(upload(admin, { pid, head, rows }))
+  await assertSucceeds(upload(admin, { pid, generation: 2, head: { count: rows.length + 1 } }))
+})
+
+test('delegated owner can stage an initial batch and continue with five distinct new postings', async () => {
+  const pid = randomUUID()
+  const rows = Array.from({ length: 64 }, () => ({ kind: 'accounts', fields: wallet }))
+  rows.push(...postings(4))
+  const initial = { uid: 'guest', by: 'guest', pid, head: { count: 2147483647 } }
+  await assertSucceeds(setDoc(doc(admin, 'creators/' + address('guest')), { enabled: true }))
+  await assertSucceeds(upload(guest, { ...initial, rows }))
+  await assertSucceeds(upload(guest, { ...initial, generation: 2, rows: postings(5) }))
+  await assertSucceeds(upload(guest, { ...initial, generation: 3, rows: postings(5), head: { count: 79 } }))
+  const events = await getDocsFromServer(collection(guest, pathOf(pid, 'guest') + '/events'))
+  assert.equal(events.size, 14)
+  for (const receipt of events.docs) {
+    assert.equal(receipt.data().actor, 'guest')
+    assert.equal(receipt.data().before, null)
+    assert.ok(receipt.data().at.isEqual(events.docs.find(d =>
+      d.data().generation === receipt.data().generation).data().at))
+  }
+})
+
+test('bounded cursor pages survive ties, a concurrent update and revocation', async () => {
+  const initial = Array.from({ length: 3 }, () => ({ kind: 'entries', id: randomUUID(), fields: expense }))
+  const pid = await seed(initial)
+  await share(pid)
+  function page(table, from, through, after) {
+    const bounds = [where('generation', '>', from), where('generation', '<=', through),
+      orderBy('generation'), orderBy(documentId())]
+    if (after) bounds.push(startAfter(after.data().generation, after.id))
+    return getDocsFromServer(query(collection(guest, pathOf(pid) + '/' + table), ...bounds, limit(2)))
+  }
+  const rows = await assertSucceeds(page('rows', 0, 1))
+  const events = await assertSucceeds(page('events', 0, 1))
+  assert.equal(rows.size, 2)
+  assert.equal(events.size, 2)
+  const id = rows.docs[0].data().rowId
+  await assertSucceeds(upload(admin, { pid, generation: 2, head: { count: 4 }, rows: [{
+    kind: 'entries', id, fields: { ...expense, revision: 2, amount: 101 }, before: transaction(pid, id)
+  }] }))
+  for (const [table, first, expected, newCount] of [['rows', rows, 3, 2], ['events', events, 3, 1]]) {
+    const more = await assertSucceeds(page(table, 0, 1, first.docs.at(-1)))
+    assert.equal(new Set([...first.docs, ...more.docs].map(d => d.id)).size, expected)
+    const delta = await assertSucceeds(page(table, 1, 2))
+    assert.equal(delta.size, newCount)
+    assert.ok(delta.docs.some(d => (d.data().entry ?? d.data().rowId) === id))
+  }
+  await assertSucceeds(adjust(admin, pid, { active: false }))
+  await assertFails(page('rows', 0, 2, rows.docs.at(-1)))
+  await assertFails(page('events', 0, 2, events.docs.at(-1)))
+  await assertFails(getDocFromServer(header(guest, pid)))
 })
 
 test('archival uses archivedAt and cannot be replaced by a financial tombstone', async () => {

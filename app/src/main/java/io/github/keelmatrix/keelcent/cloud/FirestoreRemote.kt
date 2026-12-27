@@ -2,14 +2,17 @@ package io.github.keelmatrix.keelcent.cloud
 
 import com.google.firebase.auth.FirebaseAuth
 import io.github.keelmatrix.keelcent.storage.LedgerEvent
+import io.github.keelmatrix.keelcent.storage.fields
 import io.github.keelmatrix.keelcent.storage.json
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -24,7 +27,7 @@ class FirestoreRemote(
     private val auth: FirebaseAuth,
     private val uid: String,
     private val grant: Participant? = null
-) : Remote {
+) : PagedRemote {
     init {
         require(uid.isNotBlank() && '/' !in uid)
     }
@@ -109,45 +112,126 @@ class FirestoreRemote(
         return granted
     }
 
-    override suspend fun rows(id: String, head: Head, since: Long): Map<String, Fields> {
+    override suspend fun head(id: String): Head? {
         checkSession()
-        require(uuid.matches(id) && since in 0..head.generation && head.generation > 0)
-        val ledger = ledger(id)
-        val changes = linkedMapOf<String, Fields>()
-        if (since < head.generation) {
-            val snapshot = ledger.collection("rows").whereGreaterThan("generation", since)
-                .get(Source.SERVER).await()
-            checkSession()
+        val ref = ledger(id)
+        // The page queries check VIEW on the server. Recheck the precise grant and head
+        // together before activation, including permission-only changes during a long pull.
+        val result = if (grant == null) {
+            val snapshot = ref.get(Source.SERVER).await()
             check(!snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites())
-            for (row in snapshot.documents) {
-                val fields = checkNotNull(row.data)
-                val generation = fields.getValue("generation") as Long
-                val operation = fields.getValue("operation") as String
-                val removed = fields.getValue("removed") as Boolean
-                val data = fields.getValue("data") as Map<*, *>
-                check(generation > since && generation <= head.generation && uuid.matches(operation))
-                if (generation == head.generation) check(operation == head.operation)
-                if (row.id == "profiles_$id") check(!removed && generation == head.generation)
-                check(removed == data.isEmpty())
-                val flat = data.mapKeys { (key, _) -> key as String }
-                val (kind, rowId) = validateRow(id, row.id, flat)
-                check(fields["kind"] == kind && fields["rowId"] == rowId)
-                changes[row.id] = flat
-            }
-            check("profiles_$id" in changes)
-            if (since == 0L) check(changes.values.count { it.isNotEmpty() } == head.count)
+            if (snapshot.exists()) snapshot.readHead() else null
+        } else db.runTransaction { tx ->
+            checkSession()
+            val live = parseParticipant(tx.get(ref.collection("participants").document(uid)))
+            if (live != grant) throw SecurityException("Membership changed")
+            tx.get(ref).readHead()
+        }.await()
+        checkSession()
+        return result
+    }
+
+    private suspend fun page(
+        id: String, table: String, since: Long, through: Long, after: Cursor?, limit: Int
+    ): Page<List<DocumentSnapshot>> {
+        require(uuid.matches(id) && since in 0..through && limit in 1..1000)
+        checkSession()
+        if (since == through) return Page(emptyList(), null)
+        // A generation can span an arbitrary page boundary. A document might move
+        // to a later generation, so use saved field values, never fetch a cursor doc.
+        var query = ledger(id).collection(table)
+            .whereGreaterThan("generation", since).whereLessThanOrEqualTo("generation", through)
+            .orderBy("generation").orderBy(FieldPath.documentId())
+        if (after != null) {
+            require(after.generation > since && after.generation <= through && after.key.isNotBlank() && '/' !in after.key)
+            query = query.startAfter(after.generation, after.key)
         }
-        // Never apply a set of rows read across two distinct server revisions.
+        val result = query.limit(limit.toLong()).get(Source.SERVER).await()
         checkSession()
-        val latest = ledger.get(Source.SERVER).await()
-        checkSession()
-        check(!latest.metadata.isFromCache && !latest.metadata.hasPendingWrites())
-        check(latest.readHead() == head) { "Remote revision changed" }
+        check(!result.metadata.isFromCache && !result.metadata.hasPendingWrites())
+        val documents = result.documents
+        var cursor = after
+        for (document in documents) {
+            val generation = checkNotNull(document.getLong("generation"))
+            val previous = cursor
+            check(generation > since && generation <= through)
+            check(previous == null || generation > previous.generation ||
+                generation == previous.generation && document.id > previous.key)
+            cursor = Cursor(generation, document.id)
+        }
+        return Page(documents, cursor.takeIf { documents.size == limit })
+    }
+
+    override suspend fun rowPage(id: String, head: Head, since: Long, after: Cursor?, limit: Int): Page<Records> {
+        val page = page(id, "rows", since, head.generation, after, limit)
+        val changes = linkedMapOf<String, Fields>()
+        for (row in page.items) {
+            val fields = checkNotNull(row.data)
+            val generation = fields.getValue("generation") as Long
+            val operation = fields.getValue("operation") as String
+            val removed = fields.getValue("removed") as Boolean
+            val data = fields.getValue("data") as Map<*, *>
+            check(uuid.matches(operation))
+            if (generation == head.generation) check(operation == head.operation)
+            if (row.id == "profiles_$id") check(!removed && generation == head.generation)
+            check(removed == data.isEmpty())
+            val flat = data.mapKeys { (key, _) -> key as String }
+            val (kind, rowId) = validateRow(id, row.id, flat)
+            check(fields["kind"] == kind && fields["rowId"] == rowId)
+            changes[row.id] = flat
+        }
+        return Page(changes, page.next)
+    }
+
+    override suspend fun rows(id: String, head: Head, since: Long): Records {
+        val changes = linkedMapOf<String, Fields>()
+        var after: Cursor? = null
+        do {
+            val page = rowPage(id, head, since, after, 256)
+            changes.putAll(page.items)
+            after = page.next
+        } while (after != null)
+        check(this.head(id) == head) { "Remote revision changed" }
+        if (since < head.generation) check("profiles_$id" in changes)
+        if (since == 0L) check(changes.values.count { it.isNotEmpty() } == head.count)
         return changes
     }
 
+    override suspend fun eventPage(
+        id: String, since: Long, through: Long, after: Cursor?, limit: Int
+    ): Page<List<LedgerEvent>> {
+        val page = page(id, "events", since, through, after, limit)
+        return Page(page.items.map { it.readEvent(id) }, page.next)
+    }
+
+    private fun DocumentSnapshot.readEvent(profileId: String): LedgerEvent {
+        val entry = checkNotNull(getString("entry"))
+        val operation = checkNotNull(getString("operation"))
+        check(uuid.matches(entry) && uuid.matches(operation) && id == "${operation}_$entry")
+        fun payload(field: String): String? {
+            val data = get(field) as? Map<*, *> ?: return null
+            check(data["profileId"] == profileId && data["id"] == entry)
+            return data.mapKeys { it.key as String }.json()
+        }
+        return LedgerEvent(id, profileId, entry, checkNotNull(getString("actor")),
+            checkNotNull(getString("email")), checkNotNull(getTimestamp("at")).toDate().time,
+            payload("before"), checkNotNull(payload("after")), checkNotNull(getLong("generation")))
+    }
+
+    // Only a newly accepted transaction can supply a local copy of its immutable payloads.
+    // An SDK retry which finds the operation already present must read server receipts.
+    private val freshCommit = AtomicReference<FreshCommit?>()
+
+    override suspend fun pushFresh(
+        id: String, base: Long, operation: String, count: Int, changes: Records
+    ): Head = commit(id, base, operation, count, changes, fresh = true)
+
     override suspend fun push(
-        id: String, base: Long, operation: String, count: Int, changes: Map<String, Fields>
+        id: String, base: Long, operation: String, count: Int, changes: Records
+    ): Head = commit(id, base, operation, count, changes, fresh = base == 0L)
+
+    private suspend fun commit(
+        id: String, base: Long, operation: String, count: Int, changes: Records, fresh: Boolean
     ): Head {
         checkSession()
         require(uuid.matches(id) && uuid.matches(operation) && base >= 0 && count > 0)
@@ -162,17 +246,18 @@ class FirestoreRemote(
                 "operation" to operation, "removed" to data.isEmpty(), "data" to data.toMap()
             )
         }
-        val accepted = db.runTransaction { tx ->
+        val email = checkNotNull(auth.currentUser?.email).lowercase()
+        val entries = rows.filter { it.second["kind"] == "entries" }
+        val written = db.runTransaction { tx ->
             checkSession()
             val snapshot = tx.get(ledger)
             val current = if (snapshot.exists()) snapshot.readHead() else null
             checkSession()
-            if (current == next) return@runTransaction next
+            if (current == next) return@runTransaction false
             check((current?.generation ?: 0L) == base) { "Remote revision changed" }
-            // Read all previous values before the first write. Firestore checks both sides
-            // of each immutable receipt with getAfter in the same commit.
-            val entries = rows.filter { it.second["kind"] == "entries" }
-            val previous = if (base == 0L) emptyMap() else entries.associate { it.first.id to tx.get(it.first) }
+            // Initial inserts submit a null before-image. Firestore rules atomically
+            // reject the whole commit if even one of these IDs already exists.
+            val previous = if (fresh) emptyMap() else entries.associate { it.first.id to tx.get(it.first) }
             tx.set(ledger, mapOf(
                 "ownerId" to owner, "generation" to next.generation, "operation" to operation,
                 "count" to count.toLong(), "format" to 3L, "updatedAt" to FieldValue.serverTimestamp()
@@ -186,37 +271,45 @@ class FirestoreRemote(
                     val entry = ref.id.removePrefix("entries_")
                     tx.set(ledger.collection("events").document("${operation}_$entry"), mapOf(
                         "entry" to entry, "actor" to uid,
-                        "email" to checkNotNull(auth.currentUser?.email).lowercase(),
+                        "email" to email,
                         "at" to FieldValue.serverTimestamp(), "generation" to next.generation,
                         "operation" to operation, "before" to old?.get("data"), "after" to value["data"]
                     ))
                 }
             }
             checkSession()
-            next
+            true
         }.await()
         checkSession()
-        return accepted
+        freshCommit.set(if (written && (fresh || entries.isEmpty())) {
+            val bodies = entries.associate { (ref, row) ->
+                ref.id.removePrefix("entries_") to (row.getValue("data") as Map<*, *>).mapKeys { it.key as String }
+            }
+            FreshCommit(id, next, uid, email, bodies)
+        } else null)
+        return next
     }
 
     override suspend fun events(id: String, since: Long, through: Long): List<LedgerEvent> {
         checkSession()
-        val events = ledger(id).collection("events").whereGreaterThan("generation", since)
-            .whereLessThanOrEqualTo("generation", through).get(Source.SERVER).await()
-        checkSession()
-        check(!events.metadata.isFromCache && !events.metadata.hasPendingWrites())
-        return events.documents.map { receipt ->
-            val entry = checkNotNull(receipt.getString("entry"))
-            check(receipt.id == "${receipt.getString("operation")}_$entry" && uuid.matches(entry))
-            fun payload(field: String): String? {
-                val data = receipt.get(field) as? Map<*, *> ?: return null
-                check(data["profileId"] == id && data["id"] == entry)
-                return data.mapKeys { it.key as String }.json()
-            }
-            LedgerEvent(receipt.id, id, entry, checkNotNull(receipt.getString("actor")),
-                checkNotNull(receipt.getString("email")), checkNotNull(receipt.getTimestamp("at")).toDate().time,
-                payload("before"), checkNotNull(payload("after")), checkNotNull(receipt.getLong("generation")))
+        val commit = freshCommit.getAndSet(null)
+        if (commit != null && commit.profile == id && commit.head.generation == through && since == through - 1) {
+            if (commit.entries.isEmpty()) return emptyList()
+            val entry = commit.entries.keys.first()
+            val witness = ledger(id).collection("events").document("${commit.head.operation}_$entry")
+                .get(Source.SERVER).await()
+            checkSession()
+            check(!witness.metadata.isFromCache && !witness.metadata.hasPendingWrites())
+            return commit.confirm(witness.readEvent(id))
         }
+        val events = mutableListOf<LedgerEvent>()
+        var after: Cursor? = null
+        do {
+            val page = eventPage(id, since, through, after, 256)
+            events.addAll(page.items)
+            after = page.next
+        } while (after != null)
+        return events
     }
 
     private fun QuerySnapshot.readHeads() = documents.associate { it.id to it.readHead() }
@@ -248,5 +341,27 @@ class FirestoreRemote(
         val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
         val tables = setOf("profiles", "accounts", "members", "categories", "entries", "budgets", "favorites",
             "plans", "schedules", "skips")
+    }
+}
+
+/**
+ * Firestore serverTimestamp fields in one atomic transaction have the same value.
+ * The rules require every receipt to use request.time, the authenticated actor and
+ * exactly the submitted row. Confirm the first immutable receipt on the server
+ * and reuse its time for the other inserts in that same successful transaction.
+ */
+internal class FreshCommit(
+    val profile: String, val head: Head, private val actor: String, private val label: String,
+    val entries: Records
+) {
+    fun confirm(witness: LedgerEvent): List<LedgerEvent> {
+        val first = entries.keys.first()
+        check(witness.profileId == profile && witness.generation == head.generation &&
+            witness.eventId == "${head.operation}_$first" && witness.entryId == first &&
+            witness.actor == actor && witness.label == label && witness.beforeJson == null &&
+            witness.afterJson.fields() == entries.getValue(first))
+        return entries.map { (entry, body) ->
+            witness.copy(eventId = "${head.operation}_$entry", entryId = entry, afterJson = body.json())
+        }
     }
 }

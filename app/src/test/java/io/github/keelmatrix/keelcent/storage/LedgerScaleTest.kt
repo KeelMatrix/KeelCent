@@ -82,6 +82,19 @@ class LedgerScaleTest {
             assertEquals(4, final.creators.size)
             assertEquals(4, db.journal().portableHistory(id).size)
             assertEquals(-(125L * total + 100L), final.balances.getValue(unit))
+
+            // A foreground minute tick with a future schedule must leave the history untouched.
+            val template = final.entries.first().copy(id = "", revision = 0, date = LocalDate.of(2030, 2, 1))
+            store.change(final, Change.Schedule(Schedule("", template, Frequency.MONTHLY)))
+            val before = db.sync().profile(id)
+            val idle = List(4) {
+                val start = clock.uptime
+                assertEquals(0, store.postDue(java.time.Instant.parse("2030-01-31T12:00:00Z")))
+                clock.uptime - start
+            }
+            assertEquals(before, db.sync().profile(id))
+            assertEquals(4, db.journal().portableHistory(id).size)
+            println("IDLE_50K elapsedMs=${idle.drop(1)}")
         } finally {
             db.close()
             context.deleteDatabase(file)

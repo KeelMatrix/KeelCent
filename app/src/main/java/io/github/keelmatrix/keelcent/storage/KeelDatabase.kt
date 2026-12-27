@@ -114,6 +114,9 @@ interface LedgerDao {
 
     @Query("SELECT * FROM entries WHERE profileId = :profileId ORDER BY localDay DESC, nanoOfDay DESC, id DESC")
     suspend fun entries(profileId: String): List<EntryRow>
+    // Include Trash and moved postings. The original schedule slot stays occupied.
+    @Query("SELECT * FROM entries WHERE profileId=:profileId AND scheduleId IS NOT NULL")
+    suspend fun scheduledEntries(profileId: String): List<EntryRow>
     @Upsert suspend fun putEntry(value: EntryRow)
     @Insert suspend fun insertEntry(value: EntryRow)
     @Insert suspend fun appendLocal(event: LedgerEvent)

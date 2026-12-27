@@ -110,10 +110,15 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
                     if (!readable(binding) || binding?.conflictAt != null)
                         return@withTransaction 0
                     val row = db.sync().profile(id) ?: return@withTransaction 0
+                    // Most minute ticks have nothing to post. Eligibility depends only on
+                    // references, the grant, skips and scheduled postings (including Trash).
+                    // An empty target avoids reading authors for unrelated manual entries.
+                    val scheduled = dao.read(row, dao.scheduledEntries(id))
+                    val pending = scoped(scheduled.domain(), binding, target = "").due(now, 128)
+                    if (pending.isEmpty()) return@withTransaction 0
+                    // Stay inside the same transaction and validate every amount before writing.
                     val snapshot = dao.read(row)
                     val p = scoped(snapshot.domain(), binding)
-                    val pending = p.due(now, 128)
-                    if (pending.isEmpty()) return@withTransaction 0
                     val schedules = p.schedules.associateBy { it.id }
                     val additions = pending.map {
                         require(p.can(it))

@@ -1,4 +1,72 @@
-# Engineering review · 0.8.0
+# Engineering review · 0.8.1
+
+**Decision:** the initial download can now span capacity resets. Controlled testing can continue on Spark. Production remains on hold. This review supersedes the large-download assessment in the historical 0.8.0 section below.
+
+## Milestone 9.1
+
+Room schema 8 adds a durable checkpoint per user and profile, isolated financial and history pages, and a table for small upload acknowledgements. Existing ledgers and pending changes survive the upgrade. [Synchronization and recovery](synchronization.md) describes activation, quota controls, status, the emulator checks and the capacity model.
+
+### Defects and verification
+
+| Finding | Change | Evidence |
+| --- | --- | --- |
+| High · Initial downloads lost their progress after a failed request or restart. | Save bounded rows and event pages with separate cursors, catch up newer generations and validate before one atomic activation. | Four isolated scale exercises, forced cursor interruptions, row movement, duplicate detection and receipt rollback. |
+| High · Permission or identity changes could invalidate work before activation. | Require the exact staged checkpoint and current grant. Discard unbound staged rows on confirmed revocation. Preserve the last good ledger on other failures. | Revocation before first profile creation, missing membership, workspace isolation and server denial tests. |
+| High · The first staged conflict implementation checked new receipt references before installing new independent postings. | Preserve server-before-rebase ordering, check references against the installed result and consume the stage in the same transaction. | Reproduced on both variants. Regressions cover both conflict decisions alongside another new expense. |
+| Medium · Capacity errors triggered ordinary retries and a first-time receiver could poll an unfinished upload. | Store a Pacific-calendar retry deadline, park new financial requests, allow explicit retry and wait for a completed header on the other installation. | Wrapped Firestore errors, DST boundaries, work scheduling and listener recovery. |
+| Medium · An outstanding download could leave local export status looking current. | Mark a linked snapshot incomplete while staging exists. Continue to require fresh shared export authorization. | PortableStoreTest checks denial during staging and restoration of eligibility after cleanup. |
+| Performance · A single save loaded, sorted and validated the entire ledger. | Load the actual posting and references, use indexed counts and retain exact full-ledger checks when the overflow bound is inconclusive. | Matched host benchmark plus permissions, observer, Trash, conversion and overflow tests. |
+
+### Local performance
+
+The same isolated LedgerScaleTest ran against 0.8.0 and 0.8.1 on this host. It used a fresh synthetic 50,000-transaction USD Room file, one warm-up and three timed iterations. The earlier 0.8.0 measurement of 1,265 ms used a different run. The following medians are from the new matched comparison.
+
+| Measurement | Baseline | Updated |
+| --- | ---: | ---: |
+| Load snapshot, ms | 832 | 860 |
+| Filter, ms | 27 | 22 |
+| Report, ms | 16 | 22 |
+| Audited save, ms | 843 | 28 |
+| Sum of JVM heap-pool high-water marks, MiB | 340 | 257 |
+
+Save samples were 829, 855 and 843 ms before, and 28, 29 and 26 ms after. This is a 96.7% reduction in median **repository write time**. It excludes rendering, refreshing reports and synchronizing the change. No comparable improvement is claimed for small differences in the other operations. Full validation remains necessary for uncertain overflow cases, including some large high-precision ledgers.
+
+### Recovery exercise
+
+The deterministic transport allowed half as many successful document results per window as the profile's posting count. It refused requests when the remaining test capacity could not cover another page. Both financial and history streams experienced two capacity stops each. Every stop closed Room. The next interval reopened the file and had to present the exact saved cursor. No partial ledger, receipts or duplicate accepted document appeared. Fixtures included two payers, two recorders, USD/JPY transfers, an opening overdraft, generated recurring postings and historical edits. A subsequent update used two financial documents and one receipt. A second unchanged sync fetched no new pages.
+
+| Transactions | Rows | Receipts | Successful page requests | Simulated windows |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 1,008 | 1,001 | 10 | 5 |
+| 10,000 | 10,008 | 10,010 | 82 | 5 |
+| 25,000 | 25,008 | 25,025 | 202 | 5 |
+| 50,000 | 50,008 | 50,050 | 402 | 5 |
+
+These are test counts from the local client. The project allowance was never intentionally exhausted. The number of windows follows from the injected capacity. It does not predict elapsed days on a live project.
+
+Initial profiling exposed a second bottleneck. Although a single remote edit fetched three documents, it rebuilt fingerprints for 50,000 postings. The initial local test took 6,248 ms for that update. Reusing accepted fingerprints for unchanged postings reduced the same case to 1,406–2,129 ms across four subsequent runs. The final two variant runs took 2,129 and 1,664 ms. Their initial 50,000-posting recoveries took 18.746 and 14.509 seconds of host wall time with simulated resets and no real network delay. These JVM observations include local reads and validation. The initial import still requires temporary storage, memory for the validated snapshot and a final transaction. Resource use on low-memory phones remains a concern.
+
+### Regression checks
+
+Both 0.8.1 development variants passed 210 host tests each with no skips. These are the same cases run against each build. Seven migration tests per build exercise populated upgrades from schemas 1 through 7 to schema 8. The demo Firestore emulator passed all 28 rules cases. These include batched initial posting and receipt authorization, a same-generation cursor boundary, revoked access and a member's final header and grant check. High-volume cases used a deterministic transport with real Room files. No production or development quota was used for load generation.
+
+Android lint reported zero errors per variant and two dependency notices (Gradle wrapper and Compose BOM). Both APKs matched the development signing certificate and their installed SHA-256 hashes on the Samsung Galaxy S24 Ultra. Both Google sessions and the isolated 0.2.0 upgrade fixture survived. The device offline transaction test passed.
+
+In debug2, a controlled force-stop after the first 250 committed financial rows interrupted a simulated download. The next process had to supply the exact cursor before receiving any more rows. It activated 1,001 distinct transactions and 1,001 matching history events, with a final balance of USD 248.75. A second synchronization was idempotent. A separate process stop after a simulated remote commit recovered a pending upload exactly once.
+
+On the same Samsung, the two variants used distinct signed-in users and one newly created synthetic development profile. The owner uploaded the fixture and issued a one-use invitation. The recipient accepted, downloaded via real Firestore pages capped at six documents and verified read-only access. Shared export succeeded after a grant and failed after revocation even with a stale cached grant. The test then removed the membership. The synthetic owner profile and its history remain in development. These checks used the existing deployed rules and indexes.
+
+### Capacity and release assessment
+
+The fresh-upload planner produced 10,001 commits and 120,020 document writes for 50,000 ordinary postings with default metadata. The previous path used 16,667 commits and 133,352 writes. Code-based direct uploader reads fall from about 116,664 to 20,002. These are separate from listener, rules and index costs. Complete history still needs 100,019 returned documents on a new device in this example. [Detailed assumptions and personal-use estimates](synchronization.md#planning-capacity) explain the shared daily allocations, storage and transfer ceilings.
+
+A successful multi-window recovery removes the previous all-or-nothing download blocker. It cannot guarantee unlimited growth on Spark. Project-wide demand, a continuously changing source, insufficient device storage, loss of the original device during the first upload and already exported plaintext remain operational risks. A real multi-day quota outage, an actual handset reboot during transfer and a long battery or low-memory soak were not induced. Keep an independent verified backup and monitor Firestore storage. The earlier release, accessibility and deployment checks still apply.
+
+---
+
+# Historical engineering review · 0.8.0
+
+The findings and commands below describe the 0.8.0 baseline. Use [the current recovery guide](synchronization.md) for 0.8.1. The 0.8.0 download restriction has been addressed.
 
 **Decision:** suitable for further private validation with controlled data. Hold production distribution until the scale and operational risks below are accepted or addressed. The review covers the two development APKs, Room schema 7 and sync format 3. No production provisioning, signing or distribution was attempted.
 
@@ -52,7 +120,7 @@ The [free allocation](https://firebase.google.com/docs/firestore/pricing) is sha
 
 For a fresh default profile with 18 metadata rows and 50,000 ordinary postings, an ideal first upload uses 16,667 commits. Each commit writes the header and profile. Each posting adds a row and an immutable receipt. This gives **133,352 writes** and at least seven daily write allocations if no other client uses them. There are 16,667 header lookups, 49,997 previous-entry lookups and 50,000 returned receipts before discovery, listeners, dependent reads, retries or other project traffic. These are code-based estimates.
 
-**Large cloud migrations need a separate decision.** A fresh receiver of that example needs 50,019 rows and 50,000 receipts plus header checks. The current download validates a full snapshot before applying it. It cannot checkpoint a partial fetch across daily quota resets. A fresh cloud download at this size can repeatedly exhaust Spark. Keep these profiles local and use a [manual backup](portability.md) for independent transfer. Do not rely on cloud sync alone for a large migration. If support at that scale is required, validate resumable download staging and project capacity before use.
+**Historical 0.8.0 restriction.** A fresh receiver of that example needs 50,019 rows and 50,000 receipts plus header checks. The 0.8.0 download validated a full snapshot before applying it. It could not checkpoint a partial fetch across daily quota resets. A fresh cloud download at this size can repeatedly exhaust Spark. Keep these profiles local and use a [manual backup](portability.md) for independent transfer. Do not rely on cloud sync alone for a large migration. If support at that scale is required, validate resumable download staging and project capacity before use.
 
 Foreground retries back off from 5 seconds to 5 minutes. A unique network-constrained worker starts after a 45-second delay with exponential retry. Connectivity changes replace repeated network polling. Initial upload checkpoints persist in Room. Losing the originating install before completion can leave the staging header inaccessible to other devices. Preserve the source and an independent verified backup until completion.
 
@@ -80,7 +148,7 @@ Use only test fixtures. Finish edits and close the app before starting instrumen
 * Run `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.ui.QualityScreensTest -e qualityScreens true -e capture true -e rows 50000 io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Eleven synthetic views exercise entry, editing, Home, History, budgets, empty states, privacy and restricted settings, including Russian dark mode at 320 dp and 140% font scale.
 * Run `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.ui.FileScreenTest#systemDocuments -e systemDocuments true io.github.keelmatrix.keelcent.debug2.test/androidx.test.runner.AndroidJUnitRunner`. This opens and cancels the system create, open and send dialogs without choosing a destination or recipient. FileScreenTest's separate private URI path covers actual I/O. The report harness covers all five sections, drill-down and back, and Russian and English views.
 * Run the [cross-APK procedure](development.md#9-verify-data-portability) to create a synthetic profile in debug and restore into debug2. The review verified identical bytes, balances, history, reporting, schedules and duplicate refusal on reopening. The Excel Power Query and LibreOffice checks used both delimiters and the same two-row synthetic export recipe. See [CSV settings](exports.md).
-* Use `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.portability.InterruptedRestoreTest -e interruption stage -e fixture FIXTURE io.github.keelmatrix.keelcent.debug2.test/androidx.test.runner.AndroidJUnitRunner` with a fresh FIXTURE matching `M9-[0-9a-f]{16}`. Wait for `M9_UNCOMMITTED` in that terminal, then run `adb -s SERIAL shell am force-stop --user USER_ID io.github.keelmatrix.keelcent.debug2` in another terminal within 90 seconds. A process-crash result is expected at this stage. Repeat the first command with `verify` instead of `stage`, using the same name. Require one passing test. Use fresh fixtures for `portability.InterruptedBackupTest` and `cloud.InterruptedSyncTest` in the same package prefix. Each verifier removes only its own test database.
+* Use `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.portability.InterruptedRestoreTest -e interruption stage -e fixture FIXTURE io.github.keelmatrix.keelcent.debug2.test/androidx.test.runner.AndroidJUnitRunner` with a fresh FIXTURE matching `M9-[0-9a-f]{16}`. Wait for `M9_UNCOMMITTED` in that terminal, then run `adb -s SERIAL shell am force-stop --user USER_ID io.github.keelmatrix.keelcent.debug2` in another terminal within 90 seconds. A process-crash result is expected at this stage. Repeat the first command with `verify` instead of `stage`, using the same name. Require one passing test. Use fresh fixtures for `portability.InterruptedBackupTest`, `cloud.InterruptedSyncTest` and `cloud.InterruptedDownloadTest` in the same package prefix. In the download case the shared marker fires during the second page request, after the first page is durable. Each verifier removes only its own test database.
 * After process termination, backup staging left no private part file or destination and a retry could be read. Restore rolled back both receipt and profile, then succeeded once. The simulated remote committed before the client died. Two sync attempts on reopening retained one posting and one immutable receipt. This is a physical Room recovery check with a controlled simulated server.
 * The two signed-in development installs retained their sessions, a named legacy 0.2.0 test profile remained intact after upgrade and a separate database checked offline amounts. The rate check retrieved a fixed public historical table, reopened the isolated cache offline and preserved a cross-rate through a simulated network failure. The tests never needed an actual financial profile.
 

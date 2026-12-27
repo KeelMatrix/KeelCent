@@ -155,7 +155,7 @@ Keep the synthetic cloud profile open in **debug** as its owner. Switch **debug2
 
 ### 7. Verify planning and exchange rates
 
-Use [the rate guide](exchange-rates.md) to verify live rates separately from deterministic currency tests. Version 0.8.0 retains format 3. Apply the tested development rules when upgrading the two clients. The existing generation indexes and payload exemptions also cover plans, schedules and skips.
+Use [the rate guide](exchange-rates.md) to verify live rates separately from deterministic currency tests. Version 0.8.1 retains format 3 and uses Room schema 8. Apply the tested development rules when upgrading the two clients. The existing generation indexes and payload exemptions also cover plans, schedules and skips.
 
 1. Record an expense in another currency. Accept a dated estimate, refresh rates, reopen the entry and confirm the saved value has stayed fixed. Replace it with the actual settlement and inspect the journal. Try a missing conversion offline.
 2. Add a recurring payment starting in the future. Confirm the preview leaves balances alone. Skip one date, pause, resume and change the amount. Check historical entries before and after editing an individual occurrence. Historical start dates can create real postings. Use only an isolated test profile.
@@ -191,6 +191,10 @@ For the cross-APK test replace FIXTURE everywhere with **one new** value consist
 ## Optional Codex integration
 
 The [official Firebase plugin](https://firebase.google.com/docs/ai-assistance/mcp-server) includes MCP. Run `codex plugin marketplace add firebase/agent-skills` and `codex plugin add firebase@firebase`, then restart Codex in the directory containing `firebase.json`. Verify account and project before cloud operations.
+
+## Check resumable synchronization
+
+Follow the [capacity and recovery guide](synchronization.md). Use `./gradlew :app:testDebugUnitTest --tests '*DownloadTest' --tests '*DownloadScaleTest' --tests '*SyncCapacityTest' --tests '*FreshCommitTest'` for cursor, permission, acknowledged-write and simulated quota checks. Keep high-volume operations on local fixtures. Use the local rules emulator to check first upload, continuation, cursor ties and permission changes. The opt-in two-account device fixture caps each page at six documents so a small profile can exercise real cursor queries. Always use a new isolated fixture and the designated development environment.
 
 ## Quality review
 

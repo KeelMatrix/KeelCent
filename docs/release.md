@@ -1,6 +1,6 @@
 # Private release operations
 
-KeelCent 1.0.0 uses package `io.github.keelmatrix.keelcent`, version code 11, minimum API 29, Room schema 8 and synchronization format 3. The development packages have separate application storage. Keep their projects, identities and data independent. Use the [installation guide](private-install.md) for recipients and the [migration guide](migration.md) for owners.
+KeelCent 1.0.1 uses package `io.github.keelmatrix.keelcent`, version code 12, minimum API 29, Room schema 8 and synchronization format 3. The development packages have separate application storage. Keep their projects, identities and data independent. Use the [installation guide](private-install.md) for recipients and the [migration guide](migration.md) for owners.
 
 ## Choose the correct procedure
 
@@ -23,8 +23,8 @@ Set `KEELCENT_PRODUCTION_PROJECT_ID` in the local environment independently of t
 
 1. Run `./gradlew :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease --continue --no-scan` and the two development suites from [AGENTS.md](../AGENTS.md). Inspect XML results and repeat the emulator suite. Confirm the [runtime dependency inventory](licences.md) and the notices **inside** the APK.
 2. Verify `app/build/outputs/apk/release/app-release-unsigned.apk` using `aapt2 dump badging` and local inspection of merged resources. Check the release package, launcher, SDKs, versions, cloud project, permissions, backup restrictions, absence of diagnostics and debuggability. Never publish build logs or client values. The release omits debug previews, instrumentation, Compose tooling and the diagnostics receiver. Retain standard Android optimization defaults for this first release. No R8 minification, obfuscation or resource shrinking was enabled. Those changes need separate compatibility verification for stored data, reflection, localized resources and cloud serialization.
-3. Sign a distinct output using the [Android signing tools](https://developer.android.com/tools/apksigner). For example, run `apksigner sign --ks PRIVATE_PATH --ks-key-alias keelcent --out keelcent-1.0.0.apk app/build/outputs/apk/release/app-release-unsigned.apk` from a trusted interactive console. Enter the password only at the private prompt. Never pass its value in an argument or place it in Gradle files.
-4. Use `apksigner verify --verbose --print-certs keelcent-1.0.0.apk` and `zipalign -c -P 16 4 keelcent-1.0.0.apk`. Require one signer matching the pinned **public** release certificate SHA-256 and different from every debug certificate. Compute SHA-256 on the final bytes and verify again after copying. Test a clean installation, update and synthetic migration before handing the APK to the owner. Do not publish or upload the APK.
+3. Sign a distinct output using the [Android signing tools](https://developer.android.com/tools/apksigner). For example, run `apksigner sign --ks PRIVATE_PATH --ks-key-alias keelcent --out keelcent-1.0.1.apk app/build/outputs/apk/release/app-release-unsigned.apk` from a trusted interactive console. Enter the password only at the private prompt. Never pass its value in an argument or place it in Gradle files.
+4. Use `apksigner verify --verbose --print-certs keelcent-1.0.1.apk` and `zipalign -c -P 16 4 keelcent-1.0.1.apk`. Require one signer matching the pinned **public** release certificate SHA-256 and different from every debug certificate. Compute SHA-256 on the final bytes and verify again after copying. Test a clean installation, update and synthetic migration before handing the APK to the owner. Do not publish or upload the APK.
 
 ## Protect the update identity
 

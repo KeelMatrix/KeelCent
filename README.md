@@ -14,7 +14,7 @@ KeelCent is a native Android app for personal and shared finances. Record expens
 
 ## Getting started
 
-KeelCent 1.0.0 runs on Android 10 (API 29) or newer. Invited users receive the signed APK and checksum directly from the operator. This repository contains source code. The release package is `io.github.keelmatrix.keelcent`.
+KeelCent 1.0.1 runs on Android 10 (API 29) or newer. Invited users receive the signed APK and checksum directly from the operator. This repository contains source code. The release package is `io.github.keelmatrix.keelcent`.
 
 Developers can build two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, installation and optional Firebase setup.
 

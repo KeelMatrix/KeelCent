@@ -1,6 +1,6 @@
 # Synchronization, recovery and free-tier capacity
 
-KeelCent 1.0.0 uses [Room schema 8](ledger.md) as the local source of truth. Firestore format 3, the authenticated identity boundary and the existing rules and indexes remain in effect. Each installation uses its own durable checkpoints. Keep a [manual backup](portability.md) before a large move.
+KeelCent 1.0.1 uses [Room schema 8](ledger.md) as the local source of truth. Firestore format 3, the authenticated identity boundary and the existing rules and indexes remain in effect. Each installation uses its own durable checkpoints. Keep a [manual backup](portability.md) before a large move.
 
 ## What the user sees
 

@@ -1,3 +1,19 @@
+# Release verification · 1.0.1
+
+## Account selection
+
+The original app picked the most recent active source account or the first account returned by Room. Local row order could differ between devices. The amount field already used the profile currency. A Compose regression test reproduced the wrong account selection in a synthetic KZT profile by reversing the order of the KZT and USD wallets for the participant.
+
+Version 1.0.1 (12) [prefers a matching active account](ledger.md#money-and-balances). The same screen check passed for both roles in English and Russian, light and dark. It also verified that edits and duplicates of a USD transaction kept the USD account. Separate tests cover archived accounts, recent foreign-currency payments, multiple matches and profiles without a matching wallet.
+
+## Patch validation
+
+Both development variants passed 226 host tests each on the corrected source before the version bump. The 1.0.1 release variant passed the same 226 tests, including migration tests. Lint reported no errors. The remaining warnings concern available dependency or tool updates. No database schema, synchronization format, cloud configuration or dependency change was needed.
+
+The signed package has the same application ID, certificate, permissions and bundled notices as 1.0.0. Version code increased from 11 to 12. Signature, alignment and checksum checks passed. This patch was verified locally. The physical tests below cover the original release.
+
+To verify after [updating in place](private-install.md#update-safely), close any open entry form. In an isolated shared KZT profile with one active KZT and one active USD wallet, open **+** on both installations. Check that the amount and account show KZT. Select USD manually, cancel and reopen **+**. Confirm that the new draft defaults to the KZT account again.
+
 # Release verification · 1.0.0
 
 **The signed 1.0.0 build passed the owner-device checks for a controlled private rollout.** Preserve the original installations and backups. Complete the signing-key backup before handing out the APK.

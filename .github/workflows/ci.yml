@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  android:
+    name: Android builds, tests and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK packages
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"'
+      - name: Build and check both offline variants
+        run: >-
+          ./gradlew --no-scan --console=plain --continue
+          :app:assembleDebug :app:assembleDebug2
+          :app:testDebugUnitTest :app:testDebug2UnitTest
+          :app:lintDebug :app:lintDebug2
+      - name: Check for uncommitted Room schema changes
+        run: test -z "$(git status --porcelain -- app/schemas)"
+
+  rules:
+    name: Firestore authorization tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      FIREBASE_CLI_DISABLE_USAGE: 'true'
+      DO_NOT_TRACK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install the CLI and locked test dependencies
+        run: |
+          npm install --global firebase-tools@16.0.1 --no-audit --no-fund
+          npm --prefix security ci --ignore-scripts --no-audit --no-fund
+      - name: Test against the local demo database
+        run: firebase emulators:exec --only firestore --project demo-keelcent "npm --prefix security test"

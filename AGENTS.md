@@ -97,6 +97,8 @@ For exports, backup validation, Room restore, permission checks and migrations u
 
 ### Full verification
 
+The [CI workflow](.github/workflows/ci.yml) checks both offline variants and the local Firestore rules on pull requests and pushes to main. Keep it independent of private credentials, signing and deployment. Pin actions to reviewed commit hashes.
+
 * Run `./gradlew :app:assembleDebug :app:assembleDebug2 :app:testDebugUnitTest :app:testDebug2UnitTest :app:lintDebug :app:lintDebug2 --continue --no-scan`. Inspect `app/build/test-results/testDebugUnitTest` and `testDebug2UnitTest` for failures. Check `app/build/reports/lint-results-debug.txt` and `lint-results-debug2.txt`. The second build type explicitly enables host tests in `androidComponents`.
 * Inspect `apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk` and `aapt2 dump badging app/build/outputs/apk/debug/app-debug.apk` locally. Substitute `debug2/app-debug2.apk` for the second build. Verify the intended application IDs, version, SDK levels and distinct launcher labels. Do not publish personal certificate values.
 * Debug-only Compose previews live in `app/src/debug/java/io/github/keelmatrix/keelcent/ui/Previews.kt`. With the Android CLI, render a narrow Russian entry screen using `android --no-metrics preview render :app --fqn=io.github.keelmatrix.keelcent.ui.PreviewsKt.AddLight`. Repeat the flag for `AddDark`, `HomeLight`, `HomeDark`, `HistoryDark`, `ReportsLight`, `BudgetsLight` and `SettingsDark`. Use an output directory outside the checkout. These previews freeze the sample date and skip system bars.

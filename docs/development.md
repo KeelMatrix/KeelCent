@@ -68,6 +68,15 @@ Use a dedicated test profile for every exercise. Never select a personal profile
 
 After device work, finish any file transfers and close active debugging sessions. If Windows reports that the Android ADB interface is busy, run `adb kill-server` and retry ejecting the device. This stops the local ADB server for all connected devices.
 
+## Continuous integration
+
+[GitHub Actions](../.github/workflows/ci.yml) checks pull requests targeting `main` and every push to `main`, including merges. You can also run it manually from the Actions tab.
+
+- The Android job builds both development APKs without Firebase client files, runs the host suites and lint, and checks for changes to the exported Room schemas. Use the wrapper commands above to reproduce the checks.
+- The rules job uses the local Firestore emulator and the demo project below. No Firebase account is required.
+
+The workflow has read-only repository access. It does not sign production builds, publish APKs or deploy rules. Device checks and release signing remain separate.
+
 ## Local Firestore rule tests
 
 For the tool versions used in this repository, install Node.js 24 LTS with npm and the [Firebase CLI](https://firebase.google.com/docs/cli) 16.0.1. Use JDK 25 in the Firestore emulator shell and keep JDK 17 for Android builds. Run from the repository root.

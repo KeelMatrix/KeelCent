@@ -1,5 +1,7 @@
 # KeelCent
 
+[![CI](https://github.com/KeelMatrix/KeelCent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/KeelMatrix/KeelCent/actions/workflows/ci.yml)
+
 **Personal and shared finances for Android, with offline entry and optional sync.**
 
 [Android 10+](docs/development.md) · [English and Russian](#everyday-use) · [Apache 2.0](LICENSE) · [Source releases](https://github.com/KeelMatrix/KeelCent/releases)

@@ -29,9 +29,25 @@ jobs:
           java-version: '17'
       - name: Install Android SDK packages
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;36.0.0"'
+      - name: Prepare Robolectric API 34 runtime
+        run: |
+          version=14-robolectric-10818077-i7
+          path=org/robolectric/android-all-instrumented/$version
+          mkdir -p "$HOME/.m2/repository/$path"
+          cd "$HOME/.m2/repository/$path"
+          for ext in jar pom; do
+            file="android-all-instrumented-$version.$ext"
+            curl -fsSL --retry 2 -o "$file" "https://repo.maven.apache.org/maven2/$path/$file" ||
+              curl -fsSL --retry 2 -o "$file" "https://maven-central.storage-download.googleapis.com/maven2/$path/$file"
+          done
+          sha256sum --check <<EOF
+          3fdac2d463f431c6b8d83b9d0ca739e795de75fffedee648c6761bd4bd864701  android-all-instrumented-$version.jar
+          66fd972dda30382c94afc84414cdb62bfdd7a43ddd558ccda0f04a92ab9aea1a  android-all-instrumented-$version.pom
+          EOF
       - name: Build and check both offline variants
         run: >-
           ./gradlew --no-scan --console=plain --continue
+          "-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8"
           :app:assembleDebug :app:assembleDebug2
           :app:testDebugUnitTest :app:testDebug2UnitTest
           :app:lintDebug :app:lintDebug2

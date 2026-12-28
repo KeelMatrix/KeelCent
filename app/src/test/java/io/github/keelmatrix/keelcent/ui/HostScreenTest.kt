@@ -96,6 +96,26 @@ class HostScreenTest {
                 checkScreen(localized.getString(R.string.add_title)) {
                     AddTransaction(ledger, today, ledger.favorites, {}) {}
                 }
+                // An owner and a participant can receive the same wallets in different Room row orders.
+                val tenge = Account("tenge", LocalName("Tenge"), 0L, unit = MoneyUnit.KZT)
+                val owner = base.copy(unit = MoneyUnit.KZT, accounts = listOf(tenge) + base.accounts)
+                val participant = owner.copy(accounts = owner.accounts.reversed(), ownerUid = "owner",
+                    rights = setOf(Right.VIEW, Right.CREATE), viewerKey = "participant")
+                for (profile in listOf(owner, participant)) {
+                    checkScreen(localized.getString(R.string.add_account) + " · KZT") {
+                        key(profile.viewerKey) { AddTransaction(profile, today, profile.favorites, {}) {} }
+                    }
+                    val labels = root.semanticsOwner.unmergedRootSemanticsNode.labels()
+                    assertTrue("Expected KZT amount and Tenge account", "KZT" in labels && "Tenge" in labels)
+                }
+                val original = ledger.entries.single().copy(quotes = mapOf(MoneyUnit.KZT to Quote(6000L)))
+                for (duplicate in listOf(false, true)) {
+                    checkScreen(localized.getString(R.string.add_account) + " · USD") {
+                        key(duplicate) {
+                            AddTransaction(owner, today, owner.favorites, {}, original, duplicate) {}
+                        }
+                    }
+                }
                 checkScreen(localized.getString(R.string.budget_title)) { Budgets(ledger, today, { _, _, _ -> }, {}, {}) }
                 checkScreen(localized.getString(R.string.dash_overview)) { Reports(ledger, today) {} }
                 for (title in listOf(R.string.dash_split, R.string.dash_trends, R.string.fx_balances,

@@ -66,6 +66,14 @@ internal fun appendAmountKey(current: String, key: Char, unit: MoneyUnit): Strin
 internal fun entryMinorUnits(input: String, unit: MoneyUnit): Long =
     unit.parse(input.removeSuffix(".")) ?: 0L
 
+internal fun Profile.defaultEntryAccountId(): String? {
+    val candidates = activeAccounts.filter { it.unit == unit }.ifEmpty { activeAccounts }
+    if (candidates.size <= 1) return candidates.firstOrNull()?.id
+    val ids = candidates.mapTo(hashSetOf()) { it.id }
+    // Entries are newest first. Room insertion order can differ between the owner and participants.
+    return entries.firstOrNull { it.accountId in ids }?.accountId ?: ids.minOrNull()
+}
+
 @Composable
 fun AddTransaction(
     profile: Profile,
@@ -81,8 +89,6 @@ fun AddTransaction(
     val accounts = profile.activeAccounts
     val members = profile.activeMembers
     val categories = profile.activeCategories
-    val lastAccount = profile.entries.firstOrNull { e -> accounts.any { it.id == e.accountId } }
-    val firstAccount = lastAccount?.accountId ?: accounts.firstOrNull()?.id
     var kind by rememberSaveable { mutableStateOf(initial?.kind ?: Kind.EXPENSE) }
     var unit by rememberSaveable { mutableStateOf(initial?.unit ?: profile.unit) }
     var raw by rememberSaveable { mutableStateOf(initial?.let { it.unit.decimal(it.amount) }.orEmpty()) }
@@ -99,7 +105,7 @@ fun AddTransaction(
     }
     val zone = rememberSaveable { editing?.zone ?: ZoneId.systemDefault().id }
     var member by rememberSaveable { mutableStateOf(initial?.memberId ?: members.firstOrNull { it.id == profile.payerId }?.id ?: members.firstOrNull()?.id) }
-    var from by rememberSaveable { mutableStateOf(initial?.accountId ?: firstAccount) }
+    var from by rememberSaveable { mutableStateOf(initial?.accountId ?: profile.defaultEntryAccountId()) }
     var to by rememberSaveable {
         mutableStateOf(initial?.toAccountId ?: accounts.firstOrNull { it.id != from }?.id)
     }

@@ -68,6 +68,8 @@ Start under `app/src/main/java/io/github/keelmatrix/keelcent/`. Unit tests mirro
 
 ## Checks
 
+For transaction defaults, run `./gradlew :app:testDebugUnitTest --tests '*EntryAccountTest' --tests '*HostScreenTest' --tests '*AmountTest'`. Keep account selection independent of local row order. Cover different wallet orders for owners and participants, nonmatching recent payments, archived accounts, edits and duplicates.
+
 Read [release verification](docs/quality.md) and [historical benchmarks](docs/quality-history.md) for results, scale, quota constraints and acceptance gaps. Keep 50,000-row tests local. Never direct them at a live project. Use `./gradlew :app:testDebugUnitTest --tests '*FinancialReferenceTest' --tests '*WorkspaceTest' --tests '*RateTest'` for exact reference arithmetic, calendar boundaries, stale or revoked UI state and historical estimates. Measure Room and reporting separately with `./gradlew :app:testDebugUnitTest --tests '*LedgerScaleTest'`. Run the full suite again after a filtered invocation before counting XML results.
 
 Run from the repository root with the host's Gradle wrapper launcher. For a build-only change, start with `./gradlew :app:checkDebugAarMetadata :app:checkDebug2AarMetadata`.

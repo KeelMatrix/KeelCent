@@ -8,6 +8,15 @@
 
 Keep separate wallets for different currencies, plan spending and see who paid for what. Start with a local profile. If you share a household budget, you can later invite people to that profile and choose what each person can do.
 
+<p align="center">
+  <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" width="24%" alt="Home with the household balance and monthly budget progress"></a>
+  <a href="docs/screenshots/entry.png"><img src="docs/screenshots/entry.png" width="24%" alt="Expense entry with favorite categories, payer and keypad"></a>
+  <a href="docs/screenshots/reports.png"><img src="docs/screenshots/reports.png" width="24%" alt="Reports comparing cash flow, income and expenses across two months"></a>
+  <a href="docs/screenshots/history.png"><img src="docs/screenshots/history.png" width="24%" alt="Searchable transaction history grouped by day with payers and transfers"></a>
+</p>
+
+*Screenshots use a fictional household. Select an image to see it at full size.*
+
 ## Quick start
 
 **Have an invitation?** Get the signed APK from the person running your instance and follow the [installation and invitation guide](docs/private-install.md). GitHub releases contain source code. A build from this repository has no connection to the maintainer’s Firebase project.

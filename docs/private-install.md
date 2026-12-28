@@ -1,5 +1,7 @@
 # Install KeelCent privately
 
+GitHub provides the [source code](https://github.com/KeelMatrix/KeelCent). For a shared profile, get the app from the operator who invited you. An independently built copy uses separate configuration.
+
 ## Install on Android 10 or later
 
 1. Get `keelcent-1.0.1.apk` directly from the person running your KeelCent instance. Confirm the SHA-256 checksum with them through a trusted channel. If it differs, stop.

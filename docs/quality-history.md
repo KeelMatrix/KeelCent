@@ -4,12 +4,12 @@ These records document previous builds. Version numbers, release decisions, test
 
 - [Two-account tests and device checks](#targeted-follow-up-on-081)
 - [Independent QA and corrections](#independent-pre-production-qa)
-- [Resumable sync, recovery and performance](#milestone-91)
+- [Resumable sync, recovery and performance](#resumable-sync-in-081)
 - [Original baseline and device procedures](#verification-and-reproduction)
 
 ## Engineering review · 0.8.1
 
-**Decision:** the initial download can now span capacity resets. Controlled testing can continue on Spark. Production remains on hold. This review supersedes the large-download assessment in the historical 0.8.0 section below.
+**Decision:** the initial download can now span capacity resets. Controlled testing can continue on Spark. This review supersedes the large-download assessment in the historical 0.8.0 section below.
 
 ## Targeted follow-up on 0.8.1
 
@@ -38,13 +38,13 @@ The Samsung ran a separately named non-debuggable APK (65,985,009 bytes). The in
 
 ### Decision
 
-No unresolved financial or membership defect was reproduced in the targeted scenarios. For small personal use the tested build is a candidate for private production preparation. Deployment stays on hold. Confirm production OAuth disclosures, release configuration and the signed migration path before distribution. Use fresh filenames and verify backups before relying on them. A disconnected client retains its cached state until revocation arrives and a provider can retain any bytes already delivered.
+No unresolved financial or membership defect was reproduced in the targeted scenarios. For small personal use the tested build is a candidate for private production preparation. Confirm production OAuth disclosures, release configuration and the signed migration path before distribution. Use fresh filenames and verify backups before relying on them. A disconnected client retains its cached state until revocation arrives and a provider can retain any bytes already delivered.
 
 No cooperative reboot, multi-day physical outage, real account switch, severe memory pressure, spoken TalkBack session or external recipient was tested. Keyboard and assistive navigation outside the exercised paths remain unverified. No live quota exhaustion or production signing was attempted.
 
 ## Independent pre-production QA
 
-This review starts from the 0.8.1 revision `cefcddc`. It keeps the development version and application IDs unchanged. Production, private release signing and distribution remain on hold.
+This review starts from the 0.8.1 revision `cefcddc`. It keeps the development version and application IDs unchanged.
 
 ### Findings and decisions
 
@@ -72,7 +72,7 @@ The review kept Room schema 8, sync format 3, backup version 1 with financial la
 
 ### Coverage
 
-All 220 host cases passed per variant with no skips. Android lint reported zero errors per variant. Its two update notices concern the Gradle wrapper and Compose BOM. Both remain pinned to avoid changing build tools or UI dependencies during the corrective review. The resource check found matching English and Russian keys across 731 strings. No remaining critical defect was reproduced in this pass. Keep the production hold until the outstanding operational checks are reviewed.
+All 220 host cases passed per variant with no skips. Android lint reported zero errors per variant. Its two update notices concern the Gradle wrapper and Compose BOM. Both remain pinned to avoid changing build tools or UI dependencies during the corrective review. The resource check found matching English and Russian keys across 731 strings. No remaining critical defect was reproduced in this pass.
 
 Both development APKs built with version 0.8.1 (code 10) and matched the expected development certificate. Local package checks verified both application IDs, the launcher, minimum API 29, target API 37 and the absence of broad storage permissions. No installation or connection to a phone was performed.
 
@@ -81,7 +81,7 @@ Both development APKs built with version 0.8.1 (code 10) and matched the expecte
 * `HostScreenTest` mounts a real Compose tree on a plain Robolectric activity with synthetic data. It runs Home, populated, empty and masked History, transaction entry, budgets, Reports, masked Reports and restricted Settings at 320 dp. It checks English at standard font size and Russian at 140% in both light and dark themes. It activates all five report tabs via accessibility actions and verifies the selected state. History and Reports use their synchronous fixture paths. It checks semantics and does not compare screenshots.
 * To reproduce the archive issue manually, use two synthetic wallets on two installations. Take both offline, archive opposite wallets, then add a separate expense on one installation. Reconnect and review the conflict. Either decision must leave an active wallet and the expense. For a name collision, independently create matching wallet names. Rename one when prompted and synchronize again. Check that each posting retains its original wallet.
 
-## Milestone 9.1
+## Resumable sync in 0.8.1
 
 Room schema 8 adds a durable checkpoint per user and profile, isolated financial and history pages, and a table for small upload acknowledgements. Existing ledgers and pending changes survive the upgrade. [Synchronization and recovery](synchronization.md) describes activation, quota controls, status, the emulator checks and the capacity model.
 
@@ -147,7 +147,7 @@ A successful multi-window recovery removes the previous all-or-nothing download 
 
 The findings and commands below describe the 0.8.0 baseline. Use [the current recovery guide](synchronization.md) for 0.8.1. The 0.8.0 download restriction has been addressed.
 
-**Decision:** suitable for further private validation with controlled data. Hold production distribution until the scale and operational risks below are accepted or addressed. The review covers the two development APKs, Room schema 7 and sync format 3. No production provisioning, signing or distribution was attempted.
+**Decision:** suitable for further private validation with controlled data. The review covers the two development APKs, Room schema 7 and sync format 3. No production provisioning, signing or distribution was attempted.
 
 ## Findings and corrections
 
@@ -191,7 +191,7 @@ Samsung measurements used in-place development APKs. Each launch type was measur
 | debug | 746 / 62 | 654 / 109 / 61 | 201,549 / 200,537 | 89,108,034 |
 | debug2 | 795 / 64 | 689 / 107 / 55 | 197,795 / 196,478 | 88,657,110 |
 
-The 50,000-row History exercise sampled 208 frames across five scroll actions. Median duration was 12.19 ms, p95 was 27.72 ms, 44 frames exceeded 16 ms and the reported Java heap was 53 MiB. The earlier exercise on the same milestone build before layout fixes measured 12.02 / 26.65 ms. This debug run includes input waits. Slow frames remain visible in the measurements. Financial writes still validate a full ledger. The large-data path needs release-device profiling before any latency guarantee.
+The 50,000-row History exercise sampled 208 frames across five scroll actions. Median duration was 12.19 ms, p95 was 27.72 ms, 44 frames exceeded 16 ms and the reported Java heap was 53 MiB. The earlier exercise on the same build before layout fixes measured 12.02 / 26.65 ms. This debug run includes input waits. Slow frames remain visible in the measurements. Financial writes still validate a full ledger. The large-data path needs release-device profiling before any latency guarantee.
 
 ## Firestore capacity and recovery
 

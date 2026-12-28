@@ -1,25 +1,19 @@
-# KeelCent contributor guide for agents
+# Working on KeelCent
+
+Start with the [quick start](README.md#quick-start). See [developer setup](docs/development.md) for prerequisites, [source map](#source-map) for implementation paths and [checks](#checks) for targeted tests.
 
 ## Scope and safety
 
-KeelCent 1.0.1 (12) is prepared for controlled private installation. Preserve Indigo, English and Russian, separate development variants and the unsuffixed release. The initial production release is complete. Previous authorization does not extend to further production changes. Routine development belongs in a separate development project or the demo emulator. Never target production without explicit scope. Use isolated synthetic records and never inspect, export, overwrite or upload personal data for tests. No billing, telemetry, external distribution or CI/CD.
-
-**Standing rule for every milestone.** Once the user approves a milestone's scope, complete implementation, debugging, tests, documentation, validated commits, pushes and delivery autonomously. Make reasonable decisions independently and explain them transparently. Avoid intermediate approval checkpoints. Ask only for genuine blockers, necessary human actions or authorization beyond the agreed scope. Stop after delivering the verified milestone and await approval for the next one.
-
-* Fresh installs start without financial records. Keep sample ledgers in tests and development previews only. Preserve user interface preferences through upgrades. Never turn prototype examples into user records.
-* Preserve amounts in their original currency with exact fractional precision. No invented exchange rates. Keep transfers atomic, within one profile, and out of income and spending.
-* Preserve history through archival and recoverable transaction deletion. Treat changes to referenced records carefully. Never use destructive migration, clear application data or uninstall to make a test pass. Document schema versions, migrations and verified test commands as implementation progresses.
-* Keep APKs and signing material local. Only the owner distributes private builds. No public posting, store submission, tags or releases. See [the release guide](docs/release.md), [private installation](docs/private-install.md) and [manual migration](docs/migration.md).
-
-* Start with the relevant files below. Avoid broad scans, sibling repositories, repeated equivalent commands and unrelated edits. Limit routine repository state checks to four commands. Use RTK where helpful, especially for noisy output, and bound fallback logs to relevant errors.
-* Use the installed Caveman skills when relevant for concise communication, review, commits and summaries. Never compress instructions, source or project configuration. Keep public docs platform-neutral. Present user-facing commands as one-liners.
-* Work autonomously on reversible, requested changes. Explain consequential decisions first and ask before destructive actions, new paid services or scope changes. Never add compatibility behavior unless explicitly requested.
-* Keep Firebase client files, project aliases, credentials, signing keys, local SDK paths and device captures out of Git. No private identifiers in examples. Never read or print secrets to debug a build.
-* Commit validated increments and push to `origin/main` as KeelMatrix, using the repository's configured GitHub identity for both author and committer. Verify attribution. No co-authors, tags, releases, workflows or CI triggers. Never discard existing work. Await milestone approval before starting the next one.
+- Work within the requested scope. Complete implementation, testing and documentation together. Ask before destructive actions, changing a live service, signing a production build or publishing anything outside that scope.
+- Use your own development instance or the local Firestore emulator and only synthetic records. Never inspect or upload personal financial data for testing. Keep credentials, Firebase client files, invitations, signing keys, logs and device captures out of Git.
+- Preserve existing data through migrations. Never clear app storage, uninstall a populated app or use destructive fallback to make tests pass. Avoid unrelated edits and preserve other contributors’ changes.
+- Keep original amounts, currency precision, historical settlements and attribution intact. Enforce permissions in Firestore rules as well as in the app. Keep tests independent of production and do not introduce telemetry or paid service requirements.
+- Keep Indigo styling, English and Russian strings, privacy masking and accessibility consistent. Fresh profiles have starter categories and no sample transactions.
+- Review staged changes before committing. Use your own verified Git identity. Only push, tag or create releases as authorized. Public releases contain source code. Keep signed APKs and credentials outside the repository.
 
 ## Build boundaries
 
-Read `docs/development.md` for the portable toolchain, side-by-side APKs, devices and optional independent Firebase setup. Use JDK 17, the installed Android SDK and the pinned wrapper. No Android Studio or Android emulators. Firestore security tests use a local service emulator on a distinct JDK 25 runtime. Keep builds lightweight and avoid concurrent Gradle invocations on constrained hosts.
+Read `docs/development.md` for the portable toolchain, side-by-side APKs, devices and optional independent Firebase setup. Use JDK 17, the installed Android SDK and the pinned wrapper. The command-line build and host tests require neither Android Studio nor an Android emulator. Firestore security tests use a local service emulator on a distinct JDK 25 runtime. Keep builds lightweight and avoid concurrent Gradle invocations on constrained hosts.
 
 * `settings.gradle.kts`, `build.gradle.kts` and `app/build.gradle.kts` configure repositories, built-in Kotlin, Compose, SDK levels and build types. Keep both development application IDs. The primary debug and release apps both display KeelCent. Identify installations by package name. Never wire production credentials into either.
 * `gradle.properties` caps workers and JVM heap. The first build needs access to Google's Maven repository and Maven Central. Use `--offline` only once dependencies are cached.
@@ -27,7 +21,7 @@ Read `docs/development.md` for the portable toolchain, side-by-side APKs, device
 
 ## Ledger decisions
 
-Read `docs/ledger.md` before changing the schema, a currency or a financial invariant. Version 1.0.1 reads Room schema 8 and uses sync format 3. Upgrade 7 → 8 adds three download tables and a per-binding delta table. Upgrade 6 → 7 adds local restore receipts. Upgrade 5 → 6 adds nullable occurrence references, schedules, skips and budget plans. Upgrade 4 → 5 adds shared grants, pending writes and transaction history. Migration 1 → 2 adds the chronology index, 2 → 3 backfills historic fractional precision and adds manual conversions, and 3 → 4 adds account bindings. The migration tests open populated databases created from all seven committed prior schemas.
+Read `docs/ledger.md` before changing the schema, a currency or a financial invariant. The app reads Room schema 8 and uses sync format 3. Upgrade 7 → 8 adds three download tables and a per-binding delta table. Upgrade 6 → 7 adds local restore receipts. Upgrade 5 → 6 adds nullable occurrence references, schedules, skips and budget plans. Upgrade 4 → 5 adds shared grants, pending writes and transaction history. Migration 1 → 2 adds the chronology index, 2 → 3 backfills historic fractional precision and adds manual conversions, and 3 → 4 adds account bindings. The migration tests open populated databases created from all seven committed prior schemas.
 
 Keep original currency and precision per record. Preferences do not relabel earlier amounts. Keep budgets and account balances separated by currency and distinguish partial totals when a manual conversion is missing. Negative balances are valid. Confirm opening corrections. Require one active account and a local owner. A payer label grants no permissions. Include archived account balances and let restoration retain historical references. Retain Trash until a later approved retention policy.
 
@@ -110,100 +104,6 @@ For exports, backup validation, Room restore, permission checks and migrations u
 
 For the schema path run `./gradlew :app:testDebugUnitTest --tests io.github.keelmatrix.keelcent.storage.MigrationTest`. For the full storage package use `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.storage.*'`. Verify expense parent drill-downs with a child category. Extra previews `AddSingle` and `EditExpense` cover a single-account profile and a transaction edit.
 
-### Device checks
+### Device verification
 
-Use the `SERIAL` and active `USER_ID` from the development guide. Launch the second app with `adb -s SERIAL shell am start --user USER_ID -W -n io.github.keelmatrix.keelcent.debug2/io.github.keelmatrix.keelcent.MainActivity`. Substitute `.debug` for the first app. Get the running process with `adb -s SERIAL shell pidof -s io.github.keelmatrix.keelcent.debug2`, then use that number in `adb -s SERIAL logcat -d --pid=PID`. Refresh the process ID after a restart. Avoid unrelated logs and never clear device logs.
-
-Use an isolated test profile and synthetic records on the authorized device. Verify empty setup, expenses, income, transfers between two accounts, editing, duplication, deletion, restoration, archival and budget totals. Check matching filters and sums across Home, History, Reports and budgets. Confirm profile isolation and that language switching includes modal sheets. Verify committed records after process termination, relaunch and an in-place update signed with the same key. Use a populated database before the update. A first install over the prototype alone cannot prove database retention. Record what was actually tested.
-
-### Opt-in physical device verification
-
-The instrumentation classes under `app/src/androidTest/java/io/github/keelmatrix/keelcent/cloud/` skip live operations without arguments. Do not run `connectedAndroidTest` on a populated device. Use explicit installs to retain app data and to select the intended device. Do not continue if the device owner has an open, unsaved edit. Each instrumentation invocation restarts the target process.
-
-* Build separately with `./gradlew :app:assembleDebugAndroidTest` and `./gradlew -PdeviceVariant=debug2 :app:assembleDebug2AndroidTest`. Install each test APK alongside its matching signed development build using `adb -s SERIAL install --user USER_ID -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`. Replace both instances of debug for debug2.
-* `DeviceUpgradeTest#legacyLedger` uses `-e legacyFixture FIXTURE_NAME` only on debug2 with the known synthetic 0.2.0 acceptance ledger. It checks SQL predicates for the original balances, movements and budget, schema 7 and absence of a binding. Never substitute a personal profile. `DeviceUpgradeTest#persistedGoogleSession` with `-e checkSession true` verifies the persisted Google session without printing user details.
-* The independent device test uses a disposable synthetic database and an in-process transport. Run `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.DeviceOfflineTest io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Verify conversion gaps and the pending revision after reopening the database. Repeat with debug2. For visual changes, render `MultiHome`, `ForeignExpense` and `MultiReport` with the Android CLI to inspect the partial totals, third-currency entry and report drill-downs.
-
-### Same-user regression protocol
-
-* For the same-user sync exercise, ask the owner to sign in on both variants. Each test case requires the exact configured development project, a fresh name matching `M4-validation-[0-9a-f]{16}` and an isolated Room file. A successful run creates one real synthetic cloud profile. No live data is cleared. The signout phase signs out debug2 only.
-* Use `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.DeviceSyncTest -e phase seed -e profile FIXTURE -e project PROJECT_ID io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Capture the synthetic M4_ID. On subsequent invocations insert `-e id M4_ID` before the runner, replace the phase and select the package below. Stop at the first failed assertion.
-
-| Phase in order | Variant | Assertion |
-| --- | --- | --- |
-| seed | debug | Explicit upload, four currencies, idempotent retry |
-| offline, resume | debug2 | Download and edit with the Firestore network disabled, reopen and sync |
-| first | debug | Verify propagation, publish concurrent edit |
-| local | debug2 | Resolve in favor of device version and retain cloud copy |
-| second | debug | Check convergence and publish next edit |
-| server | debug2 | Keep server version and retain device copy |
-| verify | debug | Check server listener and final balances |
-| listen + publish | debug2 + debug | Start listen first. At M4_LISTENING start publish from another terminal. Verify both automatic uploads and both listener updates before either test exits. |
-| signout, signedout | debug2 | Verify session removal and hidden records after restart |
-
-The automatic test uses two simultaneous instrumentation processes. Enable automatic sync in both variants beforehand. Both sessions observe the same isolated development profile. They send the test expense from EUR 8.25 to EUR 9.25 and back to EUR 8.25 with no call to manual sync. A scoped transport filters the server headers and rejects foreign profile IDs. The test records retry scheduling without waking a worker in the user's normal database.
-
-### Two-account collaboration protocol
-
-Use a new synthetic profile for each run. Sign in to **debug** as the instance owner and **debug2** as a different verified Google user. The owner and the recipient must use the same authorized development project. Verify the relationship with the test harness without printing either identity. Each phase runs against a named, isolated test database. Keep both normal app databases intact.
-
-Start with `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.DeviceSharingTest -e phase seed -e profile FIXTURE -e project PROJECT_ID io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Replace FIXTURE with a unique name matching `M5-validation-[0-9a-f]{16}`. Capture M5_ID locally. For subsequent invocations add `-e id M5_ID` before the runner, change the phase and use the corresponding variant's test package. Stop on any failure.
-
-| Phase | Variant | Expected result |
-| --- | --- | --- |
-| seed | debug | Upload a fresh isolated profile with one expense |
-| recipient | debug2 | Verify the second identity and relay the address privately to debug |
-| invite | debug | Issue the code for that address and relay it privately to debug2 |
-| accept | debug2 | Redeem once, confirm read-only access and reject a forbidden expense |
-| grant | debug | Grant transaction rights and link the test payer |
-| offline | debug2 | Create and edit a queued expense offline |
-| parallel | debug | Record a different expense independently |
-| resume | debug2 | Reopen, merge, confirm USD 92.75 and stage a conflicting edit |
-| clash | debug | Edit the same record |
-| resolve | debug2 | Choose the server edit, delete, restore and stage a pending change |
-| downgrade | debug | Check five receipts and revoke write access |
-| pending | debug2 | Verify the queued edit survives denial |
-| remove | debug | Confirm USD 92.50 and remove the participant |
-| denied | debug2 | Confirm server denial and blocked cache with pending work retained |
-
-After recipient and invite, pipe the originating app’s private `files/FIXTURE.out` to the other app’s `files/FIXTURE.in`. For a single authorized device, use `adb -s SERIAL exec-out run-as SOURCE_PACKAGE cat files/FIXTURE.out | adb -s SERIAL shell -T "run-as TARGET_PACKAGE sh -c 'cat > files/FIXTURE.in'"`. Use the application packages without the test suffix and swap direction for the second transfer. Check both exit codes. Do not display or save the contents. The harness consumes and removes the relay files. Confirm that regular app controls respond to rights changes and that the member’s screen loses the profile after removal. Leave the isolated cloud fixture with its owner.
-
-#### Cross-device QR verification
-
-Use **debug** on the owner phone and **debug2** on the recipient phone. Select each phone's own authorized serial and active Android user. Check both installed APKs against the signed local build. If a device disallows USB installation, use its regular file manager and user-confirmed local installation for both the app and its matching Android test APK, where supported. Leave device policy and OEM accounts unchanged.
-
-1. Run seed and recipient as above. Relay the recipient's private address file between the respective serials, then run invite. For this path leave the owner's raw code on the owner phone.
-2. Run `qr` on the owner. This renders the issued code with the app's QR encoder and checks the compressed PNG. Pipe the PNG directly with `adb -s OWNER_SERIAL exec-out run-as io.github.keelmatrix.keelcent.debug base64 files/FIXTURE.png | adb -s MEMBER_SERIAL shell -T "run-as io.github.keelmatrix.keelcent.debug2 sh -c 'base64 -d > files/FIXTURE.png'"`. Encoding in transit avoids truncation of binary data by a text-mode shell. Check both exit statuses and compare file sizes and SHA-256 digests privately on both devices before accepting. Never use a public folder for the image.
-3. Replace accept with `acceptQr` on the member phone. The harness decodes the PNG with the app's decoder, verifies the invited profile and redeems the invitation. It removes the recipient image and relay address. Continue from grant, which removes the owner's temporary code and image. Check the member's normal UI after acceptQr, grant, downgrade and remove. The private relay tests the QR payload without messaging a third party. Verify the Android chooser independently without sending anything.
-
-#### Shared recurring test
-
-Start fresh using the two-account protocol with `M6-validation-[0-9a-f]{16}`, through grant. Use the same test class, project, ID and isolated fixture. The stream key for the ID remains M5_ID. Use the code or QR path. Run plan on debug, then loadPlan on debug2. The harness publishes a USD monthly expense with a manual EUR amount, an annual EUR rollover budget and a February 29 skip. The dates are in 2096, safely outside normal posting.
-
-Run dueOwner on debug and dueMember on debug2 concurrently. Each disconnects its test transport, advances only an injected instant through March and posts exactly two transactions. Run convergeOwner and convergeMember to reconcile. Both must agree on USD 94 with one positive receipt per occurrence. Run finishMember to pause, then finishOwner to verify and remove access. The isolated cloud profile stays with its owner. Check the real rate endpoint separately with the opt-in DeviceRateTest in the rate guide.
-
-#### Quality verification
-
-For the independent QA pass, see the [findings and evidence](docs/quality-history.md#independent-pre-production-qa). Leave physical devices disconnected unless a specific check needs one. Use `./gradlew :app:testDebugUnitTest --tests '*HostScreenTest' --tests '*BudgetSectionTest' --tests '*WorkspaceTest'` for local Compose semantics, calendar and visibility checks. The plain Robolectric activity uses isolated synthetic records. Never connect its fixtures to an authenticated workspace.
-
-Use `./gradlew :app:testDebugUnitTest --tests '*SyncTest.opposingArchives*' --tests '*SyncTest.collidingWalletNames*' --tests '*PortableStoreTest' --tests '*RateTest' --tests '*RecurrenceTest' --tests '*RecurringStoreTest'` for conflicting metadata, provider delays, overlapping rate tables and scheduled postings. `LedgerScaleTest` now prints IDLE_50K alongside the existing repository timings. Distinguish financial backup layout 7 from the installed Room schema. Changes to sync-only storage do not require a new backup format.
-
-Use only isolated fixtures. `ui/QualityScreensTest.kt` renders the synthetic screens and reports frame timings. `ui/FileScreenTest.kt` separates private test URIs from native dialog launch and cancellation. `portability/InterruptedRestoreTest.kt`, `portability/InterruptedBackupTest.kt` and `cloud/InterruptedSyncTest.kt` provide explicit stage and verify modes at an uncommitted receipt, before destination creation and after a simulated remote commit. See the [protocol](docs/quality-history.md#samsung-checks). Never use the application database for fault injection.
-
-For a live export revocation check, use the two-account protocol with a unique `M9-validation-[0-9a-f]{16}` profile through acceptance. Keep the new member a viewer. Run `allowExport` on debug, `export` on debug2, `revokeExport` on debug, `refuseExport` on debug2 and `endExport` on debug. The final step removes the test membership. Preserve the owner profile. Keep file contents, identities, codes and private transfer files out of logs.
-
-For the longer two-account checks, follow the same protocol through `accept` on a new synthetic M9 profile. Use debug for the owner and debug2 for the participant. Start each phase in a new instrumentation process using the same fixture and ID.
-
-1. Run owner `allowExport`, participant `export` and `delayAllow`. Start participant `delayRevoke` asynchronously. When the private participant marker `files/<fixture>-delayRevoke.ready` exists, run owner `revokeExport`, create `files/<fixture>-delayRevoke.continue` in that sandbox and wait for the test to finish. The deadline is 90 seconds. Run participant `refuseExport` and owner `allowExport`. Repeat the two-process sequence with `delayReplace` and owner `replaceExport`. Run owner `revokeExport`. The test requires zero destination bytes after either change and removes its own unpublished file.
-2. Owner `archiveSetup`, participant `archiveOffline`, owner `archiveOwner`, participant `archiveLocal`, owner `archiveReset`. Repeat the offline and owner phases and use participant `archiveRemote`.
-3. Participant `namesOffline`, owner `namesOwner` and `resumeOwner`, participant `interruptMember` and `namesReconcile`, owner `confirmOwner`, participant `confirmMember`. Check all eight receipts and both reopened workspaces before revoking.
-4. Participant `pendingOffline`, owner `endExport`, participant `verifyDenied` and `revokedRestart`. Only the test membership ends. Leave the owner fixture and the private pending change intact.
-
-For a real local picker round trip, choose a new `M8-<16 lowercase hex digits>` for `<fixture>`. Use an unlocked dedicated test user and add `-s <serial>` when necessary. Always verify the name and local destination. Do not select another file.
-
-1. `adb shell mkdir /sdcard/Documents/<fixture>` must succeed on an unused directory.
-2. `adb shell am instrument -w -e class io.github.keelmatrix.keelcent.portability.DevicePortabilityTest -e nativePicker true -e phase write -e fixture <fixture> io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`
-3. Repeat the instrument command with `-e phase read` and the `debug2.test` runner. The test uses the picker grant only while the activity is alive. It validates a fresh local restore across reopen and removes only its validated test document.
-4. `adb shell rmdir /sdcard/Documents/<fixture>` removes the empty test directory. If it fails, investigate without recursive cleanup. The chooser cancellation test is `ui.FileScreenTest#systemDocuments` with `-e systemDocuments true`. The synthetic accessibility check is `ui.QualityScreensTest` with `-e qualityScreens true -e rows 1000`.
-
-Keep this file current with the source map, interaction contracts and verified commands as the project evolves.
+Use the [device test procedures](docs/development.md#device-test-procedures) only with an authorized device. Follow the named fixture and package safeguards for each scenario. Distinguish host tests, real device results and steps left unverified in your report.

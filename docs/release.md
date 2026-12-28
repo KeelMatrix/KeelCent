@@ -2,6 +2,10 @@
 
 KeelCent 1.0.1 uses package `io.github.keelmatrix.keelcent`, version code 12, minimum API 29, Room schema 8 and synchronization format 3. The development packages have separate application storage. Keep their projects, identities and data independent. Use the [installation guide](private-install.md) for recipients and the [migration guide](migration.md) for owners.
 
+## Source releases and signed builds
+
+GitHub tags point to the source for each version. Anyone can build the offline development apps. A signed APK includes the operator’s Firebase client configuration and stays outside Git and GitHub release assets. Preserve the matching version, checksum and signing certificate when distributing an update privately.
+
 ## Choose the correct procedure
 
 - **Updating an installed app** — reuse its project, package and signing key. Increase the version code, update the version name and use the new version in output filenames. Start at [Build and verify](#build-and-verify).

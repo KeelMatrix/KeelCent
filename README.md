@@ -1,60 +1,69 @@
 # KeelCent
 
-KeelCent is a native Android app for personal and shared finances. Record expenses, income and transfers offline, schedule recurring payments, plan budgets and explore spending by category or payer. The interface supports English and Russian with light, dark and system themes.
+**Personal and shared finances for Android, with offline entry and optional sync.**
 
-## Choose your starting point
+[Android 10+](docs/development.md) · [English and Russian](#everyday-use) · [Apache 2.0](LICENSE) · [Source releases](https://github.com/KeelMatrix/KeelCent/releases)
 
-| Goal | Guide |
+Keep separate wallets for different currencies, plan spending and see who paid for what. Start with a local profile. If you share a household budget, you can later invite people to that profile and choose what each person can do.
+
+## Quick start
+
+**Have an invitation?** Get the signed APK from the person running your instance and follow the [installation and invitation guide](docs/private-install.md). GitHub releases contain source code. A build from this repository has no connection to the maintainer’s Firebase project.
+
+**Building your own copy?** With Git, JDK 17 and the [Android SDK](docs/development.md#build-from-a-clean-checkout) installed, run these commands in a terminal.
+
+```sh
+git clone https://github.com/KeelMatrix/KeelCent.git
+cd KeelCent
+./gradlew :app:assembleDebug
+```
+
+On Windows, use `.\gradlew.bat :app:assembleDebug` for the last command. The first build downloads dependencies. No Firebase account or configuration is required.
+
+Install `app/build/outputs/apk/debug/app-debug.apk` on Android 10 or later. With one [USB debugging device](docs/development.md#physical-devices) connected, run `adb install -r app/build/outputs/apk/debug/app-debug.apk`. Keep your debug signing key if you plan to update this installation.
+
+Open **KeelCent**, name your profile, choose a currency and create your first account. Tap **+** to record a payment. You can start offline without signing in.
+
+## Everyday use
+
+| To… | Open… |
 | --- | --- |
-| Install the signed APK, join a profile or update safely | [Private installation](docs/private-install.md) |
-| Move records from a development build | [Migration](docs/migration.md) |
-| Back up, restore or analyze records | [Data portability](docs/portability.md) · [Backup format](docs/backup-format.md) · [Transaction exports](docs/exports.md) |
-| Build offline or connect your own Firebase project | [Developer setup](docs/development.md) |
-| Prepare a signed update and protect the signing key | [Release operations](docs/release.md) · [Verification results](docs/quality.md) |
+| Record an expense, income or transfer | **+**. The amount starts in the profile currency. The account picker prefers a wallet in that currency. You can change either. |
+| Find a payment or correct a mistake | **History**. Combine search and filters, save a selection or review a transaction’s change history. |
+| Plan upcoming payments | **Settings → Recurring transactions**. Preview scheduled entries, pause a schedule or skip a date. |
+| Track a spending limit | **Budgets**. Set a profile or category limit, enable rollover and inspect the transactions behind a period. |
+| Compare periods or explain a total | **Reports**. Select a chart value to open the matching transactions. See [calculation definitions](docs/reports.md). |
+| Change language or theme | **Settings**. English, Russian, light, dark and system preferences are personal. |
 
-## Getting started
+A purchase in euros can settle on a dollar card. Enter the original euro amount, then use a dated estimate or enter the actual dollar charge. KeelCent flags incomplete totals and keeps the original amount. Refreshing [exchange rates](docs/exchange-rates.md) leaves recorded conversions unchanged. Transfers affect account balances without counting as income or spending.
 
-KeelCent 1.0.1 runs on Android 10 (API 29) or newer. Invited users receive the signed APK and checksum directly from the operator. This repository contains source code. The release package is `io.github.keelmatrix.keelcent`.
+## Data, privacy and backups
 
-Developers can build two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, installation and optional Firebase setup.
+KeelCent stores records in a local Room database. Clearing app data, uninstalling or losing a device can erase local records and unsynced edits.
 
-Start with a profile and an account. The reporting currency defaults to USD. Each account, payment and budget can use its own currency. For example, you can record a euro purchase on a dollar card, then add the exact dollar charge when it appears on your statement. KeelCent keeps the original amount and marks incomplete totals until you provide the conversion. Transfers move funds between accounts without adding income or spending.
+- **To restore later**, choose **Settings → Data and backup → Create full backup**. Restore creates an independent local profile. Keep the original until you have verified the copy. See [backup and restore](docs/portability.md) and [moving between builds](docs/migration.md).
+- **To analyze a selection**, export CSV or JSON from History or Reports. Transaction exports cannot restore a profile. See [export formats](docs/exports.md) and the [full backup format](docs/backup-format.md).
+- **Keep files private.** They contain readable financial details even when screen masking is enabled. For local use without rate requests, select **Manual only** under **Settings → Exchange rates**.
 
-## Planning ahead
+## Optional sharing and sync
 
-- **Exchange rates** in Settings controls automatic updates and manual refresh. For an estimate, open conversions during entry and confirm the dated suggestion. Replace it with the actual charge when available. Refreshing rates leaves recorded amounts alone. The [rate guide](docs/exchange-rates.md) explains public data requests, local caching and offline use.
-- **Recurring transactions** in Settings schedules income and expenses in a chosen currency. A preview has no effect on balances. KeelCent posts due dates locally and catches up when reopened. Edit a posted transaction independently in History or edit the schedule for future dates. Use Skip for a single upcoming payment.
-- The **Budgets** screen compares spending against separate profile, category and subcategory limits. Choose weekly, monthly, yearly or custom intervals. Repeating limits can carry unused amounts forward. Select a period to see spending or open **Limit history** for earlier versions.
+To host your own instance, follow the [Firebase setup guide](docs/development.md#optional-independent-development-backend). Use separate projects for development and distribution. Each installation needs a build configured for the same instance to share data.
 
-## Explore a period
+1. Sign in with Google. To bring an existing signed-out profile into your private workspace, use **Account and sync → Move a device profile**. It stays local.
+2. An authorized profile creator can choose **Link this profile → Link and upload**. Wait for synchronization to finish.
+3. Open **Sharing and invitations**. Invite a verified Google email and send the code or QR image privately. Invitations expire after 24 hours and work once. New members start with read access.
 
-Open **Reports** to compare cash flow, inspect spending by category or person, trace account balances and review previous budgets. Pick a date range, change the chart currency or combine filters. Select a chart value to open its transactions. Back returns to the report. Save frequent combinations for this profile on this device.
+The payer and the person who entered a transaction can differ. Linking a payer grants no access. Independent edits merge during sync. Review competing edits before resolving them. See [recovery and free-tier capacity](docs/synchronization.md).
 
-Reports use the same offline ledger as History. The [calculation guide](docs/reports.md) explains partial totals, estimates, period comparisons and privacy.
+## Development
 
-## Privacy and sync
+The app uses Kotlin, Jetpack Compose, Material 3 and Room. Cloud builds add Google sign-in through Firebase Authentication and synchronization through Cloud Firestore.
 
-You can use the app offline without signing in to Google. Each installation stores its own Room database. An in-place update with the same application ID and signing key preserves it. Keep independent copies of important records. Uninstalling or clearing app data can permanently remove local records and unsynced changes.
+- [Developer setup, tests and device checks](docs/development.md) · [Financial model and Room migrations](docs/ledger.md)
+- [Firestore security rules](firestore.rules) · [Local authorization tests](docs/development.md#local-firestore-rule-tests)
+- [Release verification](docs/quality.md) · [Signing and updates for operators](docs/release.md)
 
-With Firebase configured, Google sign-in opens a private workspace. Signing out hides its profiles. To move a signed-out profile into that workspace, choose **Account and sync → Move a device profile**. This keeps it local. Cloud synchronization starts only after a separate **Link and upload** confirmation by the instance administrator or a user granted cloud profile creation.
-
-## Data and backup
-
-Export CSV or JSON directly from History or Reports, including the selection behind a chart. Use **Settings → Data and backup** to make a full JSON backup or restore it as a separate local profile. A fresh installation can restore from the welcome screen. Keep files private. They contain readable financial details even when screen masking is on.
-
-See [how to move your data](docs/portability.md) for offline restoration and migration between devices, app variants or projects.
-
-## Sharing a profile
-
-Open **Settings → Sharing and invitations** in a cloud profile. An invitation is valid for 24 hours and can be used once by the specified Google account. Copy the code or send it as text or a QR image through Android’s share sheet. The recipient can paste the code or select the image, review the invitation and accept or decline. Accepting reveals the recipient’s email to profile members and grants read-only access.
-
-The owner can grant individual permissions or start from a preset. A transaction’s payer identifies who paid or received money. The recorder identifies who entered it. Linking a payer grants no access. Open a transaction to see its change history.
-
-Independent edits merge during sync. When changes compete, review the affected records and choose which edits to keep. See the [two-account walkthrough](docs/development.md#6-test-sharing-with-two-google-accounts) for permission changes, conflict recovery and leaving a profile.
-
-KeelCent uses Kotlin, Jetpack Compose, Material 3 and Room, with optional Firebase Authentication and Cloud Firestore. See the [ledger design](docs/ledger.md) for money, migrations and synchronization, and the [Firestore rules](firestore.rules) for access control.
-
-Cloud downloads save progress on this device. Read the [sync and capacity guide](docs/synchronization.md) before moving a large ledger. See the [quality report](docs/quality.md) for verification, scale measurements and deployment considerations.
+Use synthetic records for tests and bug reports. Keep financial data, credentials, client configuration, invitation codes and signing material out of commits, screenshots and logs.
 
 ## License
 

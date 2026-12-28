@@ -1,16 +1,17 @@
 # Developing KeelCent
 
+For a local build, complete the first section only. Add a backend if you need sign-in or sharing.
+
+[Build](#build-from-a-clean-checkout) · [Run on a phone](#physical-devices) · [Test the rules](#local-firestore-rule-tests) · [Set up Firebase](#optional-independent-development-backend) · [Device tests](#device-test-procedures)
+
 ## Build from a clean checkout
 
-Install Git, a JDK 17 distribution and the [Android SDK command-line tools](https://developer.android.com/tools/agents/android-cli/download). Point `JAVA_HOME` at the JDK and `ANDROID_HOME` at the SDK. Make the JDK binaries, Android CLI and SDK platform tools available on your shell's search path. A local `sdk.dir` in the ignored `local.properties` also works for Gradle.
+Install Git, JDK 17 and the [Android SDK command-line tools](https://developer.android.com/tools/sdkmanager). Set `JAVA_HOME` to the JDK directory and `ANDROID_HOME` to the SDK directory. Add the JDK binaries, SDK command-line tools and platform tools to your search path. Gradle also accepts `sdk.dir` in the ignored `local.properties` file.
 
-Install the following packages using the SDK package manager. Review the SDK licenses when prompted.
+Install the SDK packages below and review the license prompts. Skip this step if you already have them.
 
 ```sh
-android --no-metrics sdk install platform-tools
-android --no-metrics sdk install platforms/android-37.0
-android --no-metrics sdk install build-tools/36.0.0
-android --no-metrics sdk install cmdline-tools/latest
+sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"
 ```
 
 Use the checked-in Gradle wrapper from the repository root. Examples use `./gradlew`. Use `gradlew.bat` in shells that need the batch launcher. The first build downloads the checksum-pinned distribution and dependencies. Later builds can use `--offline` once those artifacts are cached. The project limits the heap to 2 GiB and uses two workers.
@@ -69,11 +70,11 @@ After device work, finish any file transfers and close active debugging sessions
 
 ## Local Firestore rule tests
 
-Install Node.js 24 LTS with npm and the [Firebase CLI](https://firebase.google.com/docs/cli) 16.0.1. Use JDK 25 in the Firestore emulator shell and keep JDK 17 for Android builds. Run from the repository root.
+For the tool versions used in this repository, install Node.js 24 LTS with npm and the [Firebase CLI](https://firebase.google.com/docs/cli) 16.0.1. Use JDK 25 in the Firestore emulator shell and keep JDK 17 for Android builds. Run from the repository root.
 
 ```sh
 npm install --global firebase-tools@16.0.1
-npm --prefix security ci
+npm --prefix security ci --ignore-scripts --no-audit --no-fund
 firebase emulators:exec --only firestore --project demo-keelcent "npm --prefix security test"
 ```
 
@@ -162,7 +163,7 @@ Use [the rate guide](exchange-rates.md) to verify live rates separately from det
 1. Record an expense in another currency. Accept a dated estimate, refresh rates, reopen the entry and confirm the saved value has stayed fixed. Replace it with the actual settlement and inspect the journal. Try a missing conversion offline.
 2. Add a recurring payment starting in the future. Confirm the preview leaves balances alone. Skip one date, pause, resume and change the amount. Check historical entries before and after editing an individual occurrence. Historical start dates can create real postings. Use only an isolated test profile.
 3. Create overlapping profile, parent and child limits. Check that one expense appears once in the overall total. Open a weekly, monthly, yearly or custom period, review the drill-down and inspect **Limit history** after a change. Test rollover and a missing currency conversion.
-4. For reproducible two-device scheduling, use [the shared recurring test](../AGENTS.md#shared-recurring-test). It exercises a leap-year month-end using a controlled instant without altering Android time. Verify that the member can manage the schedule only with the appropriate grant.
+4. For reproducible two-device scheduling, use [the shared recurring test](#shared-recurring-test). It exercises a leap-year month-end using a controlled instant without altering Android time. Verify that the member can manage the schedule only with the appropriate grant.
 
 ### 8. Verify reports
 
@@ -200,7 +201,7 @@ Follow the [capacity and recovery guide](synchronization.md). Use `./gradlew :ap
 
 ### Resume a download after process termination
 
-Use only the second development app on an authorized test device. Install its [matching instrumentation APK](../AGENTS.md#opt-in-physical-device-verification) first. Finish any edits before starting. The [test](../app/src/androidTest/java/io/github/keelmatrix/keelcent/cloud/InterruptedDownloadTest.kt) uses a separate Room database and simulated remote. Substitute the active device and user from [Physical devices](#physical-devices). Replace FIXTURE with a fresh `M9-` followed by 16 random lowercase hex digits. Reuse that value for both phases.
+Use only the second development app on an authorized test device. Install its [matching instrumentation APK](#opt-in-physical-device-verification) first. Finish any edits before starting. The [test](../app/src/androidTest/java/io/github/keelmatrix/keelcent/cloud/InterruptedDownloadTest.kt) uses a separate Room database and simulated remote. Substitute the active device and user from [Physical devices](#physical-devices). Replace FIXTURE with a fresh `M9-` followed by 16 random lowercase hex digits. Reuse that value for both phases.
 
 1. Start staging with `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.InterruptedDownloadTest -e interruption stage -e fixture FIXTURE io.github.keelmatrix.keelcent.debug2.test/androidx.test.runner.AndroidJUnitRunner`.
 2. Wait for `M9_UNCOMMITTED`. The first page has committed. In a second terminal, run `adb -s SERIAL shell am force-stop --user USER_ID io.github.keelmatrix.keelcent.debug2` within 90 seconds. The first instrumentation process should stop.
@@ -209,3 +210,101 @@ Use only the second development app on an authorized test device. Install its [m
 ## Quality review
 
 Use the [test map](../AGENTS.md#checks) and [engineering evidence](quality-history.md) for the physical UI harness, fault injection, scale measurements and resource budgets. Rebuild and check [third-party notices](licences.md) after dependency changes. For a local-only clone without Firebase, verify both APKs before adding the two ignored client files.
+
+## Device test procedures
+
+These tests are optional. Use an isolated test device or Android user. Names beginning with `M` and a number are literal fixture identifiers checked by the test code. Keep the prefix and replace the random portion for every independent run.
+
+Use the `SERIAL` and active `USER_ID` from the development guide. Launch the second app with `adb -s SERIAL shell am start --user USER_ID -W -n io.github.keelmatrix.keelcent.debug2/io.github.keelmatrix.keelcent.MainActivity`. Substitute `.debug` for the first app. Get the running process with `adb -s SERIAL shell pidof -s io.github.keelmatrix.keelcent.debug2`, then use that number in `adb -s SERIAL logcat -d --pid=PID`. Refresh the process ID after a restart. Avoid unrelated logs and never clear device logs.
+
+Use an isolated test profile and synthetic records on the authorized device. Verify empty setup, expenses, income, transfers between two accounts, editing, duplication, deletion, restoration, archival and budget totals. Check matching filters and sums across Home, History, Reports and budgets. Confirm profile isolation and that language switching includes modal sheets. Verify committed records after process termination, relaunch and an in-place update signed with the same key. Use a populated database before the update. Record what was actually tested.
+
+### Opt-in physical device verification
+
+The instrumentation classes under `app/src/androidTest/java/io/github/keelmatrix/keelcent/cloud/` skip live operations without arguments. Do not run `connectedAndroidTest` on a populated device. Use explicit installs to retain app data and to select the intended device. Do not continue if the device owner has an open, unsaved edit. Each instrumentation invocation restarts the target process.
+
+* Build separately with `./gradlew :app:assembleDebugAndroidTest` and `./gradlew -PdeviceVariant=debug2 :app:assembleDebug2AndroidTest`. Install each test APK alongside its matching signed development build using `adb -s SERIAL install --user USER_ID -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`. Replace both instances of debug for debug2.
+* `DeviceUpgradeTest#legacyLedger` uses `-e legacyFixture FIXTURE_NAME` only on debug2 with the known synthetic 0.2.0 acceptance ledger. It checks SQL predicates for the original balances, movements and budget, schema 7 and absence of a binding. Never substitute a personal profile. `DeviceUpgradeTest#persistedGoogleSession` with `-e checkSession true` verifies the persisted Google session without printing user details.
+* The independent device test uses a disposable synthetic database and an in-process transport. Run `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.DeviceOfflineTest io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Verify conversion gaps and the pending revision after reopening the database. Repeat with debug2. For visual changes, render `MultiHome`, `ForeignExpense` and `MultiReport` with the Android CLI to inspect the partial totals, third-currency entry and report drill-downs.
+
+### Same-user regression protocol
+
+* For the same-user sync exercise, ask the owner to sign in on both variants. Each test case requires the exact configured development project, a fresh name matching `M4-validation-[0-9a-f]{16}` and an isolated Room file. A successful run creates one real synthetic cloud profile. No live data is cleared. The signout phase signs out debug2 only.
+* Use `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.DeviceSyncTest -e phase seed -e profile FIXTURE -e project PROJECT_ID io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Capture the synthetic M4_ID. On subsequent invocations insert `-e id M4_ID` before the runner, replace the phase and select the package below. Stop at the first failed assertion.
+
+| Phase in order | Variant | Assertion |
+| --- | --- | --- |
+| seed | debug | Explicit upload, four currencies, idempotent retry |
+| offline, resume | debug2 | Download and edit with the Firestore network disabled, reopen and sync |
+| first | debug | Verify propagation, publish concurrent edit |
+| local | debug2 | Resolve in favor of device version and retain cloud copy |
+| second | debug | Check convergence and publish next edit |
+| server | debug2 | Keep server version and retain device copy |
+| verify | debug | Check server listener and final balances |
+| listen + publish | debug2 + debug | Start listen first. At M4_LISTENING start publish from another terminal. Verify both automatic uploads and both listener updates before either test exits. |
+| signout, signedout | debug2 | Verify session removal and hidden records after restart |
+
+The automatic test uses two simultaneous instrumentation processes. Enable automatic sync in both variants beforehand. Both sessions observe the same isolated development profile. They send the test expense from EUR 8.25 to EUR 9.25 and back to EUR 8.25 with no call to manual sync. A scoped transport filters the server headers and rejects foreign profile IDs. The test records retry scheduling without waking a worker in the user's normal database.
+
+### Two-account collaboration protocol
+
+Use a new synthetic profile for each run. Sign in to **debug** as the instance owner and **debug2** as a different verified Google user. The owner and the recipient must use the same authorized development project. Verify the relationship with the test harness without printing either identity. Each phase runs against a named, isolated test database. Keep both normal app databases intact.
+
+Start with `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.DeviceSharingTest -e phase seed -e profile FIXTURE -e project PROJECT_ID io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Replace FIXTURE with a unique name matching `M5-validation-[0-9a-f]{16}`. Capture M5_ID locally. For subsequent invocations add `-e id M5_ID` before the runner, change the phase and use the corresponding variant's test package. Stop on any failure.
+
+| Phase | Variant | Expected result |
+| --- | --- | --- |
+| seed | debug | Upload a fresh isolated profile with one expense |
+| recipient | debug2 | Verify the second identity and relay the address privately to debug |
+| invite | debug | Issue the code for that address and relay it privately to debug2 |
+| accept | debug2 | Redeem once, confirm read-only access and reject a forbidden expense |
+| grant | debug | Grant transaction rights and link the test payer |
+| offline | debug2 | Create and edit a queued expense offline |
+| parallel | debug | Record a different expense independently |
+| resume | debug2 | Reopen, merge, confirm USD 92.75 and stage a conflicting edit |
+| clash | debug | Edit the same record |
+| resolve | debug2 | Choose the server edit, delete, restore and stage a pending change |
+| downgrade | debug | Check five receipts and revoke write access |
+| pending | debug2 | Verify the queued edit survives denial |
+| remove | debug | Confirm USD 92.50 and remove the participant |
+| denied | debug2 | Confirm server denial and blocked cache with pending work retained |
+
+After recipient and invite, pipe the originating app’s private `files/FIXTURE.out` to the other app’s `files/FIXTURE.in`. For a single authorized device, use `adb -s SERIAL exec-out run-as SOURCE_PACKAGE cat files/FIXTURE.out | adb -s SERIAL shell -T "run-as TARGET_PACKAGE sh -c 'cat > files/FIXTURE.in'"`. Use the application packages without the test suffix and swap direction for the second transfer. Check both exit codes. Do not display or save the contents. The harness consumes and removes the relay files. Confirm that regular app controls respond to rights changes and that the member’s screen loses the profile after removal. Leave the isolated cloud fixture with its owner.
+
+#### Cross-device QR verification
+
+Use **debug** on the owner phone and **debug2** on the recipient phone. Select each phone's own authorized serial and active Android user. Check both installed APKs against the signed local build. If a device disallows USB installation, use its regular file manager and user-confirmed local installation for both the app and its matching Android test APK, where supported. Leave device policy and OEM accounts unchanged.
+
+1. Run seed and recipient as above. Relay the recipient's private address file between the respective serials, then run invite. For this path leave the owner's raw code on the owner phone.
+2. Run `qr` on the owner. This renders the issued code with the app's QR encoder and checks the compressed PNG. Pipe the PNG directly with `adb -s OWNER_SERIAL exec-out run-as io.github.keelmatrix.keelcent.debug base64 files/FIXTURE.png | adb -s MEMBER_SERIAL shell -T "run-as io.github.keelmatrix.keelcent.debug2 sh -c 'base64 -d > files/FIXTURE.png'"`. Encoding in transit avoids truncation of binary data by a text-mode shell. Check both exit statuses and compare file sizes and SHA-256 digests privately on both devices before accepting. Never use a public folder for the image.
+3. Replace accept with `acceptQr` on the member phone. The harness decodes the PNG with the app's decoder, verifies the invited profile and redeems the invitation. It removes the recipient image and relay address. Continue from grant, which removes the owner's temporary code and image. Check the member's normal UI after acceptQr, grant, downgrade and remove. The private relay tests the QR payload without messaging a third party. Verify the Android chooser independently without sending anything.
+
+#### Shared recurring test
+
+Start fresh using the two-account protocol with `M6-validation-[0-9a-f]{16}`, through grant. Use the same test class, project, ID and isolated fixture. The stream key for the ID remains M5_ID. Use the code or QR path. Run plan on debug, then loadPlan on debug2. The harness publishes a USD monthly expense with a manual EUR amount, an annual EUR rollover budget and a February 29 skip. The dates are in 2096, safely outside normal posting.
+
+Run dueOwner on debug and dueMember on debug2 concurrently. Each disconnects its test transport, advances only an injected instant through March and posts exactly two transactions. Run convergeOwner and convergeMember to reconcile. Both must agree on USD 94 with one positive receipt per occurrence. Run finishMember to pause, then finishOwner to verify and remove access. The isolated cloud profile stays with its owner. Check the real rate endpoint separately with the opt-in DeviceRateTest in the rate guide.
+
+### Quality verification
+
+Leave physical devices disconnected unless a specific check needs one. Use `./gradlew :app:testDebugUnitTest --tests '*HostScreenTest' --tests '*BudgetSectionTest' --tests '*WorkspaceTest'` for local Compose semantics, calendar and visibility checks. The plain Robolectric activity uses isolated synthetic records. Never connect its fixtures to an authenticated workspace.
+
+Use `./gradlew :app:testDebugUnitTest --tests '*SyncTest.opposingArchives*' --tests '*SyncTest.collidingWalletNames*' --tests '*PortableStoreTest' --tests '*RateTest' --tests '*RecurrenceTest' --tests '*RecurringStoreTest'` for conflicting metadata, provider delays, overlapping rate tables and scheduled postings. `LedgerScaleTest` now prints IDLE_50K alongside the existing repository timings. Distinguish financial backup layout 7 from the installed Room schema. Changes to sync-only storage do not require a new backup format.
+
+Use only isolated fixtures. `ui/QualityScreensTest.kt` renders the synthetic screens and reports frame timings. `ui/FileScreenTest.kt` separates private test URIs from native dialog launch and cancellation. `portability/InterruptedRestoreTest.kt`, `portability/InterruptedBackupTest.kt` and `cloud/InterruptedSyncTest.kt` provide explicit stage and verify modes at an uncommitted receipt, before destination creation and after a simulated remote commit. See the [protocol](quality-history.md#samsung-checks). Never use the application database for fault injection.
+
+For a live export revocation check, use the two-account protocol with a unique `M9-validation-[0-9a-f]{16}` profile through acceptance. Keep the new member a viewer. Run `allowExport` on debug, `export` on debug2, `revokeExport` on debug, `refuseExport` on debug2 and `endExport` on debug. The final step removes the test membership. Preserve the owner profile. Keep file contents, identities, codes and private transfer files out of logs.
+
+For the longer two-account checks, follow the same protocol through `accept` on a new synthetic M9 profile. Use debug for the owner and debug2 for the participant. Start each phase in a new instrumentation process using the same fixture and ID.
+
+1. Run owner `allowExport`, participant `export` and `delayAllow`. Start participant `delayRevoke` asynchronously. When the private participant marker `files/<fixture>-delayRevoke.ready` exists, run owner `revokeExport`, create `files/<fixture>-delayRevoke.continue` in that sandbox and wait for the test to finish. The deadline is 90 seconds. Run participant `refuseExport` and owner `allowExport`. Repeat the two-process sequence with `delayReplace` and owner `replaceExport`. Run owner `revokeExport`. The test requires zero destination bytes after either change and removes its own unpublished file.
+2. Owner `archiveSetup`, participant `archiveOffline`, owner `archiveOwner`, participant `archiveLocal`, owner `archiveReset`. Repeat the offline and owner phases and use participant `archiveRemote`.
+3. Participant `namesOffline`, owner `namesOwner` and `resumeOwner`, participant `interruptMember` and `namesReconcile`, owner `confirmOwner`, participant `confirmMember`. Check all eight receipts and both reopened workspaces before revoking.
+4. Participant `pendingOffline`, owner `endExport`, participant `verifyDenied` and `revokedRestart`. Only the test membership ends. Leave the owner fixture and the private pending change intact.
+
+For a local picker round trip, replace FIXTURE with `M8-` followed by 16 new lowercase hexadecimal digits. Use the same fixture for both phases, with an unlocked dedicated test user. Always verify the name and local destination. Do not select another file.
+
+1. `adb -s SERIAL shell mkdir /sdcard/Documents/FIXTURE` must succeed on an unused directory.
+2. `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.portability.DevicePortabilityTest -e nativePicker true -e phase write -e fixture FIXTURE io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`
+3. Repeat the instrument command with `-e phase read` and the `debug2.test` runner. The test uses the picker grant only while the activity is alive. It validates a fresh local restore across reopen and removes only its validated test document.
+4. `adb -s SERIAL shell rmdir /sdcard/Documents/FIXTURE` removes the empty test directory. If it fails, investigate without recursive cleanup. The chooser cancellation test is `ui.FileScreenTest#systemDocuments` with `-e systemDocuments true`. The synthetic accessibility check is `ui.QualityScreensTest` with `-e qualityScreens true -e rows 1000`.

@@ -15,6 +15,13 @@ captures/
 *.sqlite
 *.sqlite-*
 
+# Local distribution and financial data
+/dist/
+KeelCent_backup_*.json
+KeelCent_transactions_*.csv
+KeelCent_transactions_*.json
+*.dpapi
+
 # Firebase project selection, client settings and local state
 .firebaserc
 .firebase/

@@ -1,6 +1,6 @@
 # Synchronization, recovery and free-tier capacity
 
-Version 0.8.1 keeps [Room](ledger.md) authoritative. Firestore format 3, the authenticated identity boundary and the existing rules and indexes remain in effect. Each installation uses its own durable checkpoints. Keep a [manual backup](portability.md) before a large move.
+KeelCent 1.0.0 uses [Room schema 8](ledger.md) as the local source of truth. Firestore format 3, the authenticated identity boundary and the existing rules and indexes remain in effect. Each installation uses its own durable checkpoints. Keep a [manual backup](portability.md) before a large move.
 
 ## What the user sees
 
@@ -29,7 +29,7 @@ Two devices can create distinct accounts, payers or sibling categories with matc
 
 If a recurring occurrence was already posted or skipped by another installation, keep that result. Enter any correction separately. For ordinary competing edits, review the conflicting records before confirming. An owner retains the other version in a local recovery copy. A member can review unsent transaction edits in history while access remains active. If access has been withdrawn, contact the profile owner. Retrying a blocked copy cannot restore permission.
 
-The [two-account checks](quality.md#targeted-follow-up-on-081) cover both competing archive decisions, all three name collisions, interrupted transfers and withdrawal of membership with an unsent posting.
+The [two-account checks](quality-history.md#targeted-follow-up-on-081) cover both competing archive decisions, all three name collisions, interrupted transfers and withdrawal of membership with an unsent posting.
 
 ## Writes and retries
 
@@ -60,10 +60,10 @@ The table models 50,000 ordinary transactions, 18 default metadata rows and no c
 | Explicit attempted document reads on the uploader | 116,664 | 20,002 |
 | Minimum daily write allocations | 7 | 7 |
 
-The new writer sends four fresh entries first and five thereafter. It removes 6,666 commits and 13,332 writes. The estimated direct read reduction is about 83%, before rules, index, discovery, listener and retry overhead. Server-side rule checks can dominate charged reads during a bulk upload. A lower bound of seven daily write windows does not promise completion in seven days. The tested [rules](../firestore.rules) continue to enforce permissions and immutable history. Existing generation indexes suffice. No Firestore deployment is required for this version.
+The writer introduced in 0.8.1 sends four fresh entries first and five thereafter. It removes 6,666 commits and 13,332 writes. The estimated direct read reduction is about 83%, before rules, index, discovery, listener and retry overhead. Server-side rule checks can dominate charged reads during a bulk upload. A lower bound of seven daily write windows does not promise completion in seven days. The tested [rules](../firestore.rules) continue to enforce permissions and immutable history. Existing generation indexes suffice. An independent instance still needs the [rules and indexes](development.md#2-deploy-rules-and-indexes) deployed before its first sync.
 
 ### Large initial download
 
 A default ledger of 50,000 ordinary postings contains 50,019 live rows and at least 50,000 immutable receipts. That is 100,019 document results before any overhead, at least three daily read allocations on an otherwise idle project. At 250 results per page, this particular shape takes 201 row queries and 201 receipt queries including the final empty receipt query. Real history includes prior edits, deletions and restorations. The pages prevent repeated full pulls and allow progress on subsequent days. They do not reduce the number of authoritative records required for a first copy.
 
-With 40,000 results/day available after other use and overhead, 100,019 results need three windows. With 20,000/day available, they need six. These estimates assume a stable source, adequate storage and no repeated failures. If the owner is still uploading, recovery on another installation starts only when the initial header is complete. New edits can extend recovery. The [quality report](quality.md) separates the simulated capacity exercise from real device checks.
+With 40,000 results/day available after other use and overhead, 100,019 results need three windows. With 20,000/day available, they need six. These estimates assume a stable source, adequate storage and no repeated failures. If the owner is still uploading, recovery on another installation starts only when the initial header is complete. New edits can extend recovery. The [recovery exercise](quality-history.md#recovery-exercise) separates the simulated capacity exercise from real device checks.

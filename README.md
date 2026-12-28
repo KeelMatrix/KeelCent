@@ -2,11 +2,21 @@
 
 KeelCent is a native Android app for personal and shared finances. Record expenses, income and transfers offline, schedule recurring payments, plan budgets and explore spending by category or payer. The interface supports English and Russian with light, dark and system themes.
 
+## Choose your starting point
+
+| Goal | Guide |
+| --- | --- |
+| Install the signed APK, join a profile or update safely | [Private installation](docs/private-install.md) |
+| Move records from a development build | [Migration](docs/migration.md) |
+| Back up, restore or analyze records | [Data portability](docs/portability.md) · [Backup format](docs/backup-format.md) · [Transaction exports](docs/exports.md) |
+| Build offline or connect your own Firebase project | [Developer setup](docs/development.md) |
+| Prepare a signed update and protect the signing key | [Release operations](docs/release.md) · [Verification results](docs/quality.md) |
+
 ## Getting started
 
-Version 1.0.0 supports Android 10 (API 29) and newer. Invited users can follow the [private installation guide](docs/private-install.md) and [manual migration guide](docs/migration.md). Operators can review the [release procedure](docs/release.md).
+KeelCent 1.0.0 runs on Android 10 (API 29) or newer. Invited users receive the signed APK and checksum directly from the operator. This repository contains source code. The release package is `io.github.keelmatrix.keelcent`.
 
-Build two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, installation and optional Firebase setup.
+Developers can build two independently installable development variants with `./gradlew :app:assembleDebug :app:assembleDebug2`. See the [development guide](docs/development.md) for prerequisites, installation and optional Firebase setup.
 
 Start with a profile and an account. The reporting currency defaults to USD. Each account, payment and budget can use its own currency. For example, you can record a euro purchase on a dollar card, then add the exact dollar charge when it appears on your statement. KeelCent keeps the original amount and marks incomplete totals until you provide the conversion. Transfers move funds between accounts without adding income or spending.
 
@@ -14,7 +24,7 @@ Start with a profile and an account. The reporting currency defaults to USD. Eac
 
 - **Exchange rates** in Settings controls automatic updates and manual refresh. For an estimate, open conversions during entry and confirm the dated suggestion. Replace it with the actual charge when available. Refreshing rates leaves recorded amounts alone. The [rate guide](docs/exchange-rates.md) explains public data requests, local caching and offline use.
 - **Recurring transactions** in Settings schedules income and expenses in a chosen currency. A preview has no effect on balances. KeelCent posts due dates locally and catches up when reopened. Edit a posted transaction independently in History or edit the schedule for future dates. Use Skip for a single upcoming payment.
-- **Budgets** compares spending against separate profile, category and subcategory limits. Choose weekly, monthly, yearly or custom intervals. Repeating limits can carry unused amounts forward. Select a period to see spending or open **Limit history** for earlier versions.
+- The **Budgets** screen compares spending against separate profile, category and subcategory limits. Choose weekly, monthly, yearly or custom intervals. Repeating limits can carry unused amounts forward. Select a period to see spending or open **Limit history** for earlier versions.
 
 ## Explore a period
 
@@ -24,7 +34,7 @@ Reports use the same offline ledger as History. The [calculation guide](docs/rep
 
 ## Privacy and sync
 
-You can use the app offline without an account. Each installation stores its own Room database. An in-place update with the same application ID and signing key preserves it. Keep independent copies of important records. Uninstalling or clearing app data can permanently remove local records and unsynced changes.
+You can use the app offline without signing in to Google. Each installation stores its own Room database. An in-place update with the same application ID and signing key preserves it. Keep independent copies of important records. Uninstalling or clearing app data can permanently remove local records and unsynced changes.
 
 With Firebase configured, Google sign-in opens a private workspace. Signing out hides its profiles. To move a signed-out profile into that workspace, choose **Account and sync → Move a device profile**. This keeps it local. Cloud synchronization starts only after a separate **Link and upload** confirmation by the instance administrator or a user granted cloud profile creation.
 

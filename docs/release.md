@@ -2,6 +2,12 @@
 
 KeelCent 1.0.0 uses package `io.github.keelmatrix.keelcent`, version code 11, minimum API 29, Room schema 8 and synchronization format 3. The development packages have separate application storage. Keep their projects, identities and data independent. Use the [installation guide](private-install.md) for recipients and the [migration guide](migration.md) for owners.
 
+## Choose the correct procedure
+
+- **Updating an installed app** — reuse its project, package and signing key. Increase the version code, update the version name and use the new version in output filenames. Start at [Build and verify](#build-and-verify).
+- **Recovering a signing machine** — start at [Protect the update identity](#protect-the-update-identity). Preserve the existing project and certificate registrations.
+- **Running an independent instance** — create your own long-lived release key outside the repository, record its alias and certificate fingerprints, then provision your own project. A different signing identity cannot update the original installation. Test it on a device without the original package.
+
 ## Provision an independent instance
 
 1. For normal development use the [development setup](development.md) or run offline. For private release create a separate, empty Firebase project under your own verified Google account with no billing. Choose Spark, skip Analytics and leave telemetry off. Verify the account and permanent location before provisioning. Use explicit `--project PROJECT_ID` for every command. Avoid default project aliases.
@@ -23,6 +29,26 @@ Set `KEELCENT_PRODUCTION_PROJECT_ID` in the local environment independently of t
 ## Protect the update identity
 
 Use a dedicated long-lived signing key in an encrypted keystore outside the checkout. Keep the keystore and unlock mechanism private. An OS-protected secret may work only on the original machine. Store independently encrypted portable copies on offline media and their passphrase separately. Test recovery using the restored key to sign a disposable local artifact and compare its public certificate against the pinned fingerprint. Keep a record of alias, certificate expiry and store format. Do not distribute signing material.
+
+### What to keep
+
+| Item | Purpose |
+| --- | --- |
+| Encrypted recovery keystore, for example `keelcent-recovery.p12` | Contains the original private key and certificate needed for future updates. Keep two verified copies on separate offline media. |
+| Recovery passphrase | Choose it when creating the recovery copy. Generate a unique, long password and store it separately in a password manager that you can recover independently. |
+| Public certificate SHA-256, alias, format and expiry | Identify the correct key after a machine change. A fingerprint cannot sign an APK. |
+
+A verified portable keystore and its passphrase are sufficient to recover the signing identity. You can leave the working signing folder in place without copying its machine-bound unlock file. A financial [profile backup](portability.md) serves a separate purpose. Neither backup can replace the other.
+
+### Create and verify a portable copy
+
+For a PKCS12 working keystore with alias `keelcent`, the following example assumes interactive access to the original password. Substitute private paths outside the checkout and choose a destination that does not exist. If the original password is managed by the operating system, use the trusted local recovery helper while signed in as the original user. Keep machine-specific scripts and secrets outside Git.
+
+1. Run `keytool -importkeystore -srckeystore WORKING.p12 -srcstoretype PKCS12 -srcalias keelcent -destkeystore RECOVERY.p12 -deststoretype PKCS12`. Enter the new destination passphrase and the original source password only at their respective prompts.
+2. Run `keytool -list -v -storetype PKCS12 -keystore RECOVERY.p12 -alias keelcent`. Require a private-key entry and match the certificate SHA-256 to a previously verified release.
+3. Sign a disposable unsigned APK with the recovery file using the [signing procedure](#build-and-verify). Confirm that the new passphrase alone unlocks the key and the signer matches. A listing alone cannot prove that the private key works. Keep this test APK private.
+
+### Recover and update
 
 On recovery, load the portable keystore in a trusted environment, verify the key and certificate before use and restore restricted permissions. Never replace a lost key with a new key for an installed package. Losing the original identity can prevent in-place updates. For each update keep the package, project and signer unchanged, increment version code, retest migrations and retain the last verified APK and data backups. Avoid downgrades.
 

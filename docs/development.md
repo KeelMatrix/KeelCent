@@ -13,7 +13,7 @@ android --no-metrics sdk install build-tools/36.0.0
 android --no-metrics sdk install cmdline-tools/latest
 ```
 
-Use the checked-in Gradle wrapper from the repository root. Examples use `./gradlew`. Use `gradlew.bat` in shells that need the batch launcher. The first build downloads the checksum-pinned distribution and dependencies. Later builds can use `--offline` once those artifacts are cached. The wrapper limits the heap to 2 GiB and uses two workers.
+Use the checked-in Gradle wrapper from the repository root. Examples use `./gradlew`. Use `gradlew.bat` in shells that need the batch launcher. The first build downloads the checksum-pinned distribution and dependencies. Later builds can use `--offline` once those artifacts are cached. The project limits the heap to 2 GiB and uses two workers.
 
 ```sh
 ./gradlew :app:assembleDebug :app:assembleDebug2
@@ -35,7 +35,7 @@ Room uses KSP. Commit the schema JSON in `app/schemas` with every database chang
 
 The file-backed Room tests use Robolectric and download Android API 34 libraries on the first run. Synchronization tests use a fake remote and independent databases. Host tests need no physical device, Firebase login or remote project. See the [ledger design](ledger.md) for schema changes and invariants.
 
-## Application variants
+## Development variants
 
 | Build | Application ID | APK relative to the repository |
 | --- | --- | --- |
@@ -57,13 +57,15 @@ adb -s SERIAL install --user USER_ID -r app/build/outputs/apk/debug/app-debug.ap
 adb -s SERIAL install --user USER_ID -r app/build/outputs/apk/debug2/app-debug2.apk
 ```
 
-The apps have independent storage. Keep the original debug signing key when updating. If installation reports a signature mismatch, stop and locate the correct key. Uninstalling or clearing data can permanently erase records.
+The apps have independent storage. The primary debug and release launchers both say **KeelCent**. The second development launcher says **KeelCent 2**. Use the application ID to distinguish installations. Keep the original debug signing key when updating. If installation reports a signature mismatch, stop and locate the correct key. Uninstalling or clearing data can permanently erase records.
 
 Use a dedicated test profile for every exercise. Never select a personal profile for upload, conflict testing or screen capture.
 
 1. For an upgrade, use the older app to create a USD wallet with 1,000, a grocery limit of 200 and a grocery expense of 12.34. Duplicate the expense and move the copy to Trash. Upgrade in place. Check the balance of 987.66, remaining budget of 187.66, payer, note and deleted copy. Restore the copy and expect expenses of 24.68.
 2. In a fresh USD profile with a USD balance of 100, add a KZT wallet with 0. Transfer 10 USD to it, recording 5,000 KZT as the destination amount. Expect 90 USD and 5,000 KZT with zero spending. Record a 2 EUR expense against the USD wallet without a conversion. Check the incomplete balance and report. Edit it to enter 1.25 USD per EUR. Expect 87.50 USD, 5,000 KZT and 2.50 USD in spending. Switch the reporting preference to EUR. Check the original 2 EUR and unchanged wallet balances.
 3. Try History search, report drill-downs and budget details in English and Russian. Check both themes, language selection in dialogs and persistence after restarting the app.
+
+After device work, finish any file transfers and close active debugging sessions. If Windows reports that the Android ADB interface is busy, run `adb kill-server` and retry ejecting the device. This stops the local ADB server for all connected devices.
 
 ## Local Firestore rule tests
 
@@ -179,7 +181,7 @@ Read [the procedure and safety notes](portability.md) before testing. Use only i
 
 Build both app variants. Build instrumentation separately using `./gradlew :app:assembleDebugAndroidTest` and `./gradlew -PdeviceVariant=debug2 :app:assembleDebug2AndroidTest`. Install each app with the procedure above, then each matching instrumentation APK with `adb -s SERIAL install -r -t app/build/outputs/apk/androidTest/VARIANT/app-VARIANT-androidTest.apk`. Replace VARIANT with debug or debug2. Unlock the test device and leave both apps in the background.
 
-For the bilingual screen test run `adb -s SERIAL shell am instrument -w -e class io.github.keelmatrix.keelcent.ui.FileScreenTest -e fileScreens true io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Add `-e capture true` before the runner for optional synthetic window captures and two sample CSV files in the private debug cache. This test substitutes an empty activity and a private content URI. The separate `systemDocuments` check in [the quality guide](quality.md) opens and cancels the native dialogs. Manually verify destination-specific writes and read grants with a synthetic fixture before distribution.
+For the bilingual screen test run `adb -s SERIAL shell am instrument -w -e class io.github.keelmatrix.keelcent.ui.FileScreenTest -e fileScreens true io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Add `-e capture true` before the runner for optional synthetic window captures and two sample CSV files in the private debug cache. This test substitutes an empty activity and a private content URI. The separate `systemDocuments` check in [the device procedures](quality-history.md#samsung-checks) opens and cancels the native dialogs. Manually verify destination-specific writes and read grants with a synthetic fixture before distribution.
 
 For the cross-APK test replace FIXTURE everywhere with **one new** value consisting of M8- and 16 random lowercase hexadecimal digits. Use the same value for both phases. Test databases are separate from the app ledgers. The private cache files contain synthetic records only.
 
@@ -196,6 +198,14 @@ The [official Firebase plugin](https://firebase.google.com/docs/ai-assistance/mc
 
 Follow the [capacity and recovery guide](synchronization.md). Use `./gradlew :app:testDebugUnitTest --tests '*DownloadTest' --tests '*DownloadScaleTest' --tests '*SyncCapacityTest' --tests '*FreshCommitTest'` for cursor, permission, acknowledged-write and simulated quota checks. Keep high-volume operations on local fixtures. Use the local rules emulator to check first upload, continuation, cursor ties and permission changes. The opt-in two-account device fixture caps each page at six documents so a small profile can exercise real cursor queries. Always use a new isolated fixture and the designated development environment.
 
+### Resume a download after process termination
+
+Use only the second development app on an authorized test device. Install its [matching instrumentation APK](../AGENTS.md#opt-in-physical-device-verification) first. Finish any edits before starting. The [test](../app/src/androidTest/java/io/github/keelmatrix/keelcent/cloud/InterruptedDownloadTest.kt) uses a separate Room database and simulated remote. Substitute the active device and user from [Physical devices](#physical-devices). Replace FIXTURE with a fresh `M9-` followed by 16 random lowercase hex digits. Reuse that value for both phases.
+
+1. Start staging with `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.InterruptedDownloadTest -e interruption stage -e fixture FIXTURE io.github.keelmatrix.keelcent.debug2.test/androidx.test.runner.AndroidJUnitRunner`.
+2. Wait for `M9_UNCOMMITTED`. The first page has committed. In a second terminal, run `adb -s SERIAL shell am force-stop --user USER_ID io.github.keelmatrix.keelcent.debug2` within 90 seconds. The first instrumentation process should stop.
+3. Run `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.InterruptedDownloadTest -e interruption verify -e fixture FIXTURE io.github.keelmatrix.keelcent.debug2.test/androidx.test.runner.AndroidJUnitRunner`. Require a passing test. It checks that the first resumed query uses the saved cursor, then verifies the complete ledger and history.
+
 ## Quality review
 
-Use the [verification guide](quality.md) for the physical UI harness, fault injection, scale measurements and resource budgets. Rebuild and check [third-party notices](licences.md) after dependency changes. For a local-only clone without Firebase, verify both APKs before adding the two ignored client files.
+Use the [test map](../AGENTS.md#checks) and [engineering evidence](quality-history.md) for the physical UI harness, fault injection, scale measurements and resource budgets. Rebuild and check [third-party notices](licences.md) after dependency changes. For a local-only clone without Firebase, verify both APKs before adding the two ignored client files.

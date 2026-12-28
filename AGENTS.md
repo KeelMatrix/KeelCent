@@ -2,7 +2,7 @@
 
 ## Scope and safety
 
-KeelCent 1.0.0 (11) is prepared for controlled private installation. Preserve Indigo, English and Russian, separate development variants and the unsuffixed release. Production provisioning, signing and local owner verification were authorized for Milestone 10. Routine development belongs in a separate development project or the demo emulator. Never target production without explicit scope. Use isolated synthetic records and never inspect, export, overwrite or upload personal data for tests. No billing, telemetry, external distribution or CI/CD.
+KeelCent 1.0.0 (11) is prepared for controlled private installation. Preserve Indigo, English and Russian, separate development variants and the unsuffixed release. The initial production release is complete. Previous authorization does not extend to further production changes. Routine development belongs in a separate development project or the demo emulator. Never target production without explicit scope. Use isolated synthetic records and never inspect, export, overwrite or upload personal data for tests. No billing, telemetry, external distribution or CI/CD.
 
 **Standing rule for every milestone.** Once the user approves a milestone's scope, complete implementation, debugging, tests, documentation, validated commits, pushes and delivery autonomously. Make reasonable decisions independently and explain them transparently. Avoid intermediate approval checkpoints. Ask only for genuine blockers, necessary human actions or authorization beyond the agreed scope. Stop after delivering the verified milestone and await approval for the next one.
 
@@ -21,7 +21,7 @@ KeelCent 1.0.0 (11) is prepared for controlled private installation. Preserve In
 
 Read `docs/development.md` for the portable toolchain, side-by-side APKs, devices and optional independent Firebase setup. Use JDK 17, the installed Android SDK and the pinned wrapper. No Android Studio or Android emulators. Firestore security tests use a local service emulator on a distinct JDK 25 runtime. Keep builds lightweight and avoid concurrent Gradle invocations on constrained hosts.
 
-* `settings.gradle.kts`, `build.gradle.kts` and `app/build.gradle.kts` configure repositories, built-in Kotlin, Compose, SDK levels and build types. Keep both development application IDs and distinct launcher names. Never wire production credentials into either.
+* `settings.gradle.kts`, `build.gradle.kts` and `app/build.gradle.kts` configure repositories, built-in Kotlin, Compose, SDK levels and build types. Keep both development application IDs. The primary debug and release apps both display KeelCent. Identify installations by package name. Never wire production credentials into either.
 * `gradle.properties` caps workers and JVM heap. The first build needs access to Google's Maven repository and Maven Central. Use `--offline` only once dependencies are cached.
 * `firebase.json`, `firestore.rules` and `firestore.indexes.json` describe the shared schema. Always name the intended project explicitly. Keep production separate. Use `security/admin.mjs` from a trusted owner session for initial provisioning. Never let clients initialize or replace the administrator.
 
@@ -68,7 +68,7 @@ Start under `app/src/main/java/io/github/keelmatrix/keelcent/`. Unit tests mirro
 
 ## Checks
 
-Read [the QA evidence and reproduction guide](docs/quality.md) for results, scale, quota constraints and acceptance gaps. Keep 50,000-row tests local. Never direct them at a live project. Use `./gradlew :app:testDebugUnitTest --tests '*FinancialReferenceTest' --tests '*WorkspaceTest' --tests '*RateTest'` for exact reference arithmetic, calendar boundaries, stale or revoked UI state and historical estimates. Measure Room and reporting separately with `./gradlew :app:testDebugUnitTest --tests '*LedgerScaleTest'`. Run the full suite again after a filtered invocation before counting XML results.
+Read [release verification](docs/quality.md) and [historical benchmarks](docs/quality-history.md) for results, scale, quota constraints and acceptance gaps. Keep 50,000-row tests local. Never direct them at a live project. Use `./gradlew :app:testDebugUnitTest --tests '*FinancialReferenceTest' --tests '*WorkspaceTest' --tests '*RateTest'` for exact reference arithmetic, calendar boundaries, stale or revoked UI state and historical estimates. Measure Room and reporting separately with `./gradlew :app:testDebugUnitTest --tests '*LedgerScaleTest'`. Run the full suite again after a filtered invocation before counting XML results.
 
 Run from the repository root with the host's Gradle wrapper launcher. For a build-only change, start with `./gradlew :app:checkDebugAarMetadata :app:checkDebug2AarMetadata`.
 
@@ -91,7 +91,7 @@ For exports, backup validation, Room restore, permission checks and migrations u
 ### Resumable synchronization
 
 * Run `./gradlew :app:testDebugUnitTest --tests '*DownloadTest' --tests '*DownloadScaleTest' --tests '*SyncCapacityTest' --tests '*FreshCommitTest'`. Inspect the DOWNLOAD lines in the DownloadScaleTest XML. Use `--tests '*DownloadScaleTest.oneThousand'` for the smallest dataset. Test real Firebase rules only with the demo emulator for capacity exercises. Never intentionally exhaust a live quota.
-* On an authorized test device follow the [interruption protocol](docs/quality.md) with `cloud.InterruptedDownloadTest` on debug2. Verify the saved row cursor before the first resumed request. The fixture does not access existing financial data.
+* On an authorized test device follow the [interruption protocol](docs/development.md#resume-a-download-after-process-termination) with `cloud.InterruptedDownloadTest` on debug2. Verify the saved row cursor before the first resumed request. The fixture does not access existing financial data.
 * Observe the server-confirmed header and current member grant before publishing. Preserve receipt order through conflict resolution. Check UI status for incomplete downloads, capacity delay and cancellation. Add regressions for changed permission and quota paths.
 
 ### Private release verification
@@ -121,6 +121,7 @@ The instrumentation classes under `app/src/androidTest/java/io/github/keelmatrix
 * Build separately with `./gradlew :app:assembleDebugAndroidTest` and `./gradlew -PdeviceVariant=debug2 :app:assembleDebug2AndroidTest`. Install each test APK alongside its matching signed development build using `adb -s SERIAL install --user USER_ID -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`. Replace both instances of debug for debug2.
 * `DeviceUpgradeTest#legacyLedger` uses `-e legacyFixture FIXTURE_NAME` only on debug2 with the known synthetic 0.2.0 acceptance ledger. It checks SQL predicates for the original balances, movements and budget, schema 7 and absence of a binding. Never substitute a personal profile. `DeviceUpgradeTest#persistedGoogleSession` with `-e checkSession true` verifies the persisted Google session without printing user details.
 * The independent device test uses a disposable synthetic database and an in-process transport. Run `adb -s SERIAL shell am instrument --user USER_ID -w -e class io.github.keelmatrix.keelcent.cloud.DeviceOfflineTest io.github.keelmatrix.keelcent.debug.test/androidx.test.runner.AndroidJUnitRunner`. Verify conversion gaps and the pending revision after reopening the database. Repeat with debug2. For visual changes, render `MultiHome`, `ForeignExpense` and `MultiReport` with the Android CLI to inspect the partial totals, third-currency entry and report drill-downs.
+
 ### Same-user regression protocol
 
 * For the same-user sync exercise, ask the owner to sign in on both variants. Each test case requires the exact configured development project, a fresh name matching `M4-validation-[0-9a-f]{16}` and an isolated Room file. A successful run creates one real synthetic cloud profile. No live data is cleared. The signout phase signs out debug2 only.
@@ -181,11 +182,11 @@ Run dueOwner on debug and dueMember on debug2 concurrently. Each disconnects its
 
 #### Quality verification
 
-For the independent QA pass, see the [findings and evidence](docs/quality.md#independent-pre-production-qa). Leave physical devices disconnected unless a specific check needs one. Use `./gradlew :app:testDebugUnitTest --tests '*HostScreenTest' --tests '*BudgetSectionTest' --tests '*WorkspaceTest'` for local Compose semantics, calendar and visibility checks. The plain Robolectric activity uses isolated synthetic records. Never connect its fixtures to an authenticated workspace.
+For the independent QA pass, see the [findings and evidence](docs/quality-history.md#independent-pre-production-qa). Leave physical devices disconnected unless a specific check needs one. Use `./gradlew :app:testDebugUnitTest --tests '*HostScreenTest' --tests '*BudgetSectionTest' --tests '*WorkspaceTest'` for local Compose semantics, calendar and visibility checks. The plain Robolectric activity uses isolated synthetic records. Never connect its fixtures to an authenticated workspace.
 
 Use `./gradlew :app:testDebugUnitTest --tests '*SyncTest.opposingArchives*' --tests '*SyncTest.collidingWalletNames*' --tests '*PortableStoreTest' --tests '*RateTest' --tests '*RecurrenceTest' --tests '*RecurringStoreTest'` for conflicting metadata, provider delays, overlapping rate tables and scheduled postings. `LedgerScaleTest` now prints IDLE_50K alongside the existing repository timings. Distinguish financial backup layout 7 from the installed Room schema. Changes to sync-only storage do not require a new backup format.
 
-Use only isolated fixtures. `ui/QualityScreensTest.kt` renders the synthetic screens and reports frame timings. `ui/FileScreenTest.kt` separates private test URIs from native dialog launch and cancellation. `portability/InterruptedRestoreTest.kt`, `portability/InterruptedBackupTest.kt` and `cloud/InterruptedSyncTest.kt` provide explicit stage and verify modes at an uncommitted receipt, before destination creation and after a simulated remote commit. See the [protocol](docs/quality.md). Never use the application database for fault injection.
+Use only isolated fixtures. `ui/QualityScreensTest.kt` renders the synthetic screens and reports frame timings. `ui/FileScreenTest.kt` separates private test URIs from native dialog launch and cancellation. `portability/InterruptedRestoreTest.kt`, `portability/InterruptedBackupTest.kt` and `cloud/InterruptedSyncTest.kt` provide explicit stage and verify modes at an uncommitted receipt, before destination creation and after a simulated remote commit. See the [protocol](docs/quality-history.md#samsung-checks). Never use the application database for fault injection.
 
 For a live export revocation check, use the two-account protocol with a unique `M9-validation-[0-9a-f]{16}` profile through acceptance. Keep the new member a viewer. Run `allowExport` on debug, `export` on debug2, `revokeExport` on debug, `refuseExport` on debug2 and `endExport` on debug. The final step removes the test membership. Preserve the owner profile. Keep file contents, identities, codes and private transfer files out of logs.
 

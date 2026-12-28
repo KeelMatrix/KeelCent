@@ -11,7 +11,7 @@ Install Git, JDK 17 and the [Android SDK command-line tools](https://developer.a
 Install the SDK packages below and review the license prompts. Skip this step if you already have them.
 
 ```sh
-sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"
+sdkmanager "platform-tools" "platforms;android-37.1" "build-tools;36.0.0"
 ```
 
 Use the checked-in Gradle wrapper from the repository root. Examples use `./gradlew`. Use `gradlew.bat` in shells that need the batch launcher. The first build downloads the checksum-pinned distribution and dependencies. Later builds can use `--offline` once those artifacts are cached. The project limits the heap to 2 GiB and uses two workers.

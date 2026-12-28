@@ -48,7 +48,9 @@ object FirebaseClient {
 
 android {
     namespace = "io.github.keelmatrix.keelcent"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
     testBuildType = providers.gradleProperty("deviceVariant").getOrElse("debug")
 
     defaultConfig {

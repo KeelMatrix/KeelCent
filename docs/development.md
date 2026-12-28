@@ -77,6 +77,10 @@ After device work, finish any file transfers and close active debugging sessions
 
 The workflow has read-only repository access. It does not sign production builds, publish APKs or deploy rules. Device checks and release signing remain separate.
 
+Both jobs are required checks on the upstream `main` branch. The repository owner has a bypass for direct maintenance. Pull requests from forks may need approval before GitHub runs their workflows.
+
+[Dependabot](../.github/dependabot.yml) checks Gradle, the rules test workspace and GitHub Actions monthly. Minor and patch proposals are grouped by ecosystem with at most one open version-update pull request per ecosystem. Review major upgrades separately. Security alerts are independent of this schedule.
+
 ## Local Firestore rule tests
 
 For the tool versions used in this repository, install Node.js 24 LTS with npm and the [Firebase CLI](https://firebase.google.com/docs/cli) 16.0.1. Use JDK 25 in the Firestore emulator shell and keep JDK 17 for Android builds. Run from the repository root.

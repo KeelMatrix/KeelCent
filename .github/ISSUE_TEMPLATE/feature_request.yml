@@ -1,0 +1,31 @@
+name: Feature request
+description: Describe a financial task that could be easier in KeelCent.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing requests](https://github.com/KeelMatrix/KeelCent/issues?q=is%3Aissue+label%3Aenhancement) first. Use fictional examples only. This form is public.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe who encounters the problem and where the current workflow falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a good result look like?
+      description: Walk through one example and explain how you would tell whether it worked.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What alternatives have you tried?
+  - type: textarea
+    id: impact
+    attributes:
+      label: Anything else to consider?
+      description: Mention offline use, shared permissions, accessibility or currency handling if relevant.

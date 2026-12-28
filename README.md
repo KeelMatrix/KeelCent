@@ -41,6 +41,8 @@ A purchase in euros can settle on a dollar card. Enter the original euro amount,
 
 ## Data, privacy and backups
 
+See [Privacy](PRIVACY.md) for what stays on your phone, what leaves it and who can access a shared profile.
+
 KeelCent stores records in a local Room database. Clearing app data, uninstalling or losing a device can erase local records and unsynced edits.
 
 - **To restore later**, choose **Settings → Data and backup → Create full backup**. Restore creates an independent local profile. Keep the original until you have verified the copy. See [backup and restore](docs/portability.md) and [moving between builds](docs/migration.md).
@@ -62,10 +64,15 @@ The payer and the person who entered a transaction can differ. Linking a payer g
 The app uses Kotlin, Jetpack Compose, Material 3 and Room. Cloud builds add Google sign-in through Firebase Authentication and synchronization through Cloud Firestore.
 
 - [Developer setup, tests and device checks](docs/development.md) · [Financial model and Room migrations](docs/ledger.md)
+- [Architecture and data flow](docs/architecture.md) · [Changelog](CHANGELOG.md)
 - [Firestore security rules](firestore.rules) · [Local authorization tests](docs/development.md#local-firestore-rule-tests)
 - [Release verification](docs/quality.md) · [Signing and updates for operators](docs/release.md)
 
-Use synthetic records for tests and bug reports. Keep financial data, credentials, client configuration, invitation codes and signing material out of commits, screenshots and logs.
+## Help and contributions
+
+Start with [Support](SUPPORT.md) for installation and sync questions. [Report a bug or suggest a feature](https://github.com/KeelMatrix/KeelCent/issues/new/choose) using fictional examples. For suspected vulnerabilities, [report privately](SECURITY.md).
+
+To contribute code, translations or documentation, read the [contributing guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 

@@ -6,11 +6,11 @@ KeelCent source is distributed under the [Apache License 2.0](../LICENSE). Keep 
 
 The [offline notices asset](../app/src/main/assets/THIRD_PARTY_NOTICES.txt) lists resolved module coordinates, licence declarations and bundled acknowledgements. KeelCent includes the asset in all three variants. See Google's [open source notices guidance](https://developers.google.com/android/guides/opensource).
 
-The original inventory was generated for 0.8.0. See the [1.0.0 release comparison](#before-private-distribution) for the shipped dependency set. The resolved `debugRuntimeClasspath` had 201 distinct coordinates and `debug2RuntimeClasspath` had 195. The difference was six Compose tooling and preview coordinates. The combined review examined 151 cached Android and Java archives. The other coordinates include platforms and multiplatform metadata. Executable code can contain fewer components than the resolved graph.
+The current inventory covers 209 distinct coordinates across both development variants. `debugRuntimeClasspath` resolves 205 and `debug2RuntimeClasspath` resolves 199. Debug adds six Compose tooling and preview coordinates and resolves four Navigation Event modules at 1.1.1 instead of 1.1.0. The combined review examined 155 cached archives and found 29 notice groups. The graph includes platforms and multiplatform metadata. See the [1.0.0 release comparison](#before-private-distribution) for the shipped dependency set.
 
 | POM declaration | Coordinates | Examples and evidence |
 | --- | ---: | --- |
-| Apache-2.0 | 182 | AndroidX, Compose, WorkManager, Room, Kotlin, coroutines, ZXing, Firestore and gRPC |
+| Apache-2.0 | 190 | AndroidX, Compose, WorkManager, Room, Kotlin, coroutines, ZXing, Firestore and gRPC |
 | BSD-3-Clause | 2 | DataStore's external protobuf and [protobuf-javalite](https://github.com/protocolbuffers/protobuf/blob/v36.1/LICENSE) |
 | MIT | 1 | Animal Sniffer annotations |
 | Go licence | 1 | [RE2/J 1.6](https://github.com/google/re2j/blob/re2j-1.6/LICENSE), 2009 Go Authors terms |

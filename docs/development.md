@@ -29,6 +29,7 @@ Room uses KSP. Commit the schema JSON in `app/schemas` with every database chang
 | Scope | Host command |
 | --- | --- |
 | Exact amounts, conversions, balances, budgets and history | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.data.*'` |
+| Wallet defaults, automatic rates and offline completion | `./gradlew :app:testDebugUnitTest --tests '*EntryAccountTest' --tests '*AutomaticRatesTest' --tests '*RateTest' --tests '*LedgerStoreTest'` |
 | Persistence, integrity and populated schema upgrades | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.storage.*'` |
 | Account isolation, offline retry, lost acknowledgements and conflict recovery | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.cloud.SyncTest'` |
 | Invitation codes, Google email matching, expiration and single use | `./gradlew :app:testDebugUnitTest --tests 'io.github.keelmatrix.keelcent.cloud.SharingTest'` |

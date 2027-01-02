@@ -2,6 +2,8 @@
 
 KeelCent 1.1.0 uses [Room schema 9](ledger.md) as the local source of truth. Firestore format 3, the authenticated identity boundary and the existing rules and indexes remain in effect. Each installation uses its own durable checkpoints. Keep a [manual backup](portability.md) before a large move.
 
+A saved [exchange-rate estimate](exchange-rates.md) travels with its transaction. If a rate arrives later, the originating installation must still have permission to edit that entry. A pending lookup is local, so a successful sync can coexist with an unresolved conversion. Compare the original amounts by currency when checking two devices.
+
 ## What the user sees
 
 * Open the cloud controls in Settings or from the profile screen. During a first download, progress shows staged financial rows and history events separately. The header provides the financial row count. It cannot predict history size, future edits or remaining project capacity. Incremental transfers therefore show counts without a percentage. Privacy masking hides the counts.

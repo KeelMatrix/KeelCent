@@ -8,6 +8,10 @@ KeelCent writes files only when you request them. Open **Settings → Data and b
 | Keep or move a complete local profile | **Create full backup** | [Profile JSON](backup-format.md) including history, archives, Trash, templates, nominal slots, budgets and opening balances |
 | Recover or migrate a profile | **Restore from backup** | Reads a full backup and creates an independent local copy |
 
+## Which amounts travel with the file?
+
+Both formats keep original amounts and saved conversions. A combined total in [Reports](reports.md#display-currency) can include estimates calculated only for that view. Those estimates, current wallet valuations and pending rate requests stay out of the file. If a wallet settlement is missing, save the actual amount or wait for a dated estimate before making a backup that needs to include it.
+
 ## Before saving
 
 **Files are readable plain text.** Masking hides values on the screen only. Files can reveal balances, conversions, dates, email labels, payer names and notes. Choose a private destination and share only with intended recipients. A provider you select in the [Android document picker](https://developer.android.com/training/data-storage/shared/documents-files) may itself sync files online. Choose local storage for offline use. Protect and remove external copies yourself when no longer needed. Revoking access in the app cannot recall a saved file.

@@ -1,11 +1,13 @@
-# Move a development profile to KeelCent 1.0
+# Move a development profile to the production app
+
+**Updating an existing production installation?** Follow the [update instructions](private-install.md) instead. Restoring a backup creates a separate local profile.
 
 The production app (`io.github.keelmatrix.keelcent`) installs beside the two development apps (`.debug` and `.debug2`). Check the package and version before opening a file. The primary development app and production can both display **KeelCent**. Keep the original installations and backups until everyone has verified the move.
 
 ## Transfer once, as the owner
 
 1. Agree when everyone will stop editing the old profile. On every participating installation, finish synchronization and resolve conflicts. Check **Account and sync** for pending changes. If the source is local only, use the device that holds it.
-2. Select the source profile. Choose **Settings → Data and backup → Create full backup**. Save a new JSON file in a private location accessible through Android's file picker. Transaction exports cannot restore a profile. Repeat for each profile you own.
+2. Check any unresolved wallet settlements. The backup includes saved rates, but pending rate requests stay on the original device. Select the source profile. Choose **Settings → Data and backup → Create full backup**. Save a new JSON file in a private location accessible through Android's file picker. Transaction exports cannot restore a profile. Repeat for each profile you own.
 3. In production, sign in with the intended Google account first if you want the copy in that account's workspace. Alternatively, restore offline while signed out. That copy belongs to the device workspace. After signing in, use **Move a device profile** to bring it into your account locally.
 4. Select **Restore from backup** on the welcome screen or under **Settings → Data and backup**. Check the creation time, currency and counts. Choose a unique name and confirm **Restore as a new profile**. This creates a separate local ledger. It never merges profiles. If the same snapshot was already restored, find the previous copy.
 5. Compare balances by currency, transfers, line items, transaction history, archived references, budgets and upcoming schedules. Reopen the app and check again. Overdue occurrences can post after restoration. Existing generated, skipped and deleted slots remain accounted for.

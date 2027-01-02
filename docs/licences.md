@@ -6,7 +6,7 @@ KeelCent source is distributed under the [Apache License 2.0](../LICENSE). Keep 
 
 The [offline notices asset](../app/src/main/assets/THIRD_PARTY_NOTICES.txt) lists resolved module coordinates, licence declarations and bundled acknowledgements. KeelCent includes the asset in all three variants. See Google's [open source notices guidance](https://developers.google.com/android/guides/opensource).
 
-The current inventory covers 209 distinct coordinates across both development variants. `debugRuntimeClasspath` resolves 205 and `debug2RuntimeClasspath` resolves 199. Debug adds six Compose tooling and preview coordinates and resolves four Navigation Event modules at 1.1.1 instead of 1.1.0. The combined review examined 155 cached archives and found 29 notice groups. The graph includes platforms and multiplatform metadata. See the [1.0.0 release comparison](#before-private-distribution) for the shipped dependency set.
+The current inventory covers 209 distinct coordinates across both development variants. `debugRuntimeClasspath` resolves 205 and `debug2RuntimeClasspath` resolves 199. Debug adds six Compose tooling and preview coordinates and resolves four Navigation Event modules at 1.1.1 instead of 1.1.0. The combined review examined 155 cached archives and found 29 notice groups. The graph includes platforms and multiplatform metadata. See the [release comparisons](#before-private-distribution) for the shipped dependency set.
 
 | POM declaration | Coordinates | Examples and evidence |
 | --- | ---: | --- |
@@ -34,6 +34,8 @@ After a dependency change, remove `--check` from the last command to regenerate 
 The inventory covers these Android runtime graphs. Host test runners, Gradle plugins and the local Firestore test workspace are development tools. Check their upstream terms if redistributing those tools separately.
 
 ## Before private distribution
+
+The 1.1.0 release runtime graph contained 199 coordinates. The review inspected 150 cached archives and 29 notice groups. All coordinates and notice lines were present in the bundled inventory.
 
 The 1.0.0 release runtime graph contained 195 coordinates. All were present in the 201-coordinate asset. Regenerating the release inventory inspected 148 cached archives and 29 notice groups. Every acknowledgement line was represented in the bundled text. The asset in the actual signed APK matched its source byte for byte. No Analytics, Crashlytics or Compose preview tooling was present in the release dependency graph. Repeat this comparison for any changed dependencies.
 

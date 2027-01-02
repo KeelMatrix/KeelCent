@@ -22,7 +22,7 @@ A completed request can predate publication of a rate for its final day. The loo
 
 `rates/RateSnapshot.kt` searches backwards from the transaction date up to seven days. For each pair both currencies must have a published observation on the same date. The cache compares eligible observations across both weekly files. A partial current week must not hide a later valid pair in the lookback window. Weekends and holidays can have their own observations. USD is the pivot for arithmetic only. For a source amount in major units, multiply by target units per USD and divide by source units per USD. The exact decimal product is divided at the target currency’s fractional precision with ties to even. Persist a decimal rate of up to 24 fractional places that reproduces the same posting. Reject unusable rates, zero-rounded postings and out-of-range values. No floating-point money passes through the provider parser.
 
-The [ledger](ledger.md) retains direct settlements and manual quotes in `code:scale:minor:rate` form. Accepted reference estimates append `:F:yyyy-MM-dd` for Frankfurter and the effective date. Entry, provenance and settled values travel together through Room, synchronization and the transaction journal. A refreshed table cannot change a saved conversion.
+The [ledger](ledger.md) retains direct settlements and manual quotes in `code:scale:minor:rate` form. Saved reference estimates append `:F:yyyy-MM-dd` for Frankfurter and the effective date. Entry, provenance and settled values travel together through Room, synchronization and the transaction journal. A refreshed table cannot change a saved conversion.
 
 ## Verification
 

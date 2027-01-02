@@ -31,6 +31,7 @@ The exported schemas define the exact columns, indices and foreign keys. Keep ev
 | `accounts` | Opening amount, currency and scale, archive time |
 | `categories` | Expense or income type, names, symbol, colour, optional parent and archive time |
 | `entries` | Original amount, currency, scale, historical conversions, kind, account, optional destination and category, payer, local date, time, zone and note |
+| `rate_requests` | Device-local work keyed by entry ID, with the expected revision, update time, writer and last attempt. Excluded from backups and sync. |
 | `budgets` | A monthly limit with its own currency and scale per parent expense category |
 | `plans` | Versioned budget limits with optional category, first period boundaries, currency, repeat and rollover flags |
 | `schedules` | Income or expense template, account, payer, category, currency, manual conversions, time zone, calendar rule, effective day, end condition and pause or cancellation status |

@@ -17,10 +17,11 @@ flowchart TD
     Auth["Firebase Authentication"] -->|Identity| Sync
 ```
 
-1. A user enters an amount, currency and account. The editor keeps the draft until Save. The ViewModel submits a typed change for the active workspace.
+1. For income and expenses, selecting a currency suggests a matching wallet. Selecting a wallet sets the amount currency unless the user chooses independent entry. The editor keeps the draft until Save. The ViewModel submits a typed change for the active workspace.
 2. The store checks the current profile revision, permissions and financial invariants inside a Room transaction. It writes the affected records, advances the revision and records applicable history and pending work together.
-3. Room emits the accepted state. Home, History, Reports and budgets read the ledger with shared financial calculations. An unresolved conversion leaves the corresponding total incomplete.
-4. For a linked profile, background and foreground synchronization exchange changes with Firestore. A network failure leaves the accepted local transaction available.
+3. Room emits the accepted state. Home, History, Reports and budgets read the ledger with shared financial calculations. Original amounts remain available by currency. Home and Reports can calculate read-only estimates without changing the ledger.
+4. A missing rate on a local posting can enqueue a [rate request](exchange-rates.md). The app fetches public tables outside the database transaction. It rechecks the session, grant and posting revision before saving an estimate as a journaled edit.
+5. For a linked profile, background and foreground synchronization exchange changes with Firestore. A network failure leaves the accepted local transaction available.
 
 ## Identity and data boundaries
 

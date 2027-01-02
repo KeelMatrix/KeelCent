@@ -16,7 +16,7 @@
     <string name="fx_reset">Прежний пересчёт сброшен. Проверьте новые суммы.</string>
     <string name="fx_edit">Изменить пересчёт</string>
     <string name="fx_title">Пересчёт %1$s</string>
-    <string name="fx_explain">Укажите фактическую сумму или курс на момент операции. Поле можно заполнить позже.</string>
+    <string name="fx_explain">Если известна фактическая сумма списания, зачисления или курс, укажите их здесь.</string>
     <string name="fx_incomplete">Пока пересчёт не указан, соответствующие итоги будут неполными.</string>
     <string name="fx_save_pending">Сохранить без пересчёта</string>
     <string name="fx_use_amount">Указать сумму</string>

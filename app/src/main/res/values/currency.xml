@@ -16,7 +16,7 @@
     <string name="fx_reset">Previous conversions cleared. Review new amounts.</string>
     <string name="fx_edit">Edit conversions</string>
     <string name="fx_title">Convert %1$s</string>
-    <string name="fx_explain">Enter the exact amount or the rate used for this transaction. Leave it blank to add later.</string>
+    <string name="fx_explain">If you know the actual settlement amount or rate, enter it here.</string>
     <string name="fx_incomplete">Missing conversions are excluded from the affected totals until you add them.</string>
     <string name="fx_save_pending">Save with missing amounts</string>
     <string name="fx_use_amount">Use amount</string>
@@ -28,7 +28,7 @@
     <string name="fx_transaction_unit">Transaction currency</string>
     <string name="fx_pending_unit">%1$s pending</string>
     <string name="fx_original">Original currency</string>
-    <string name="fx_precision">%1$s supports up to %2$d decimal places. Edit the amount to continue.</string>
+    <string name="fx_precision">Maximum decimal places for %1$s: %2$d. Edit the amount to continue.</string>
     <string name="fx_no_account">No account in %1$s</string>
     <string name="fx_keep_account">Use %1$s (%2$s) with conversion or choose another account in the form.</string>
     <string name="fx_use_account">Use this account</string>

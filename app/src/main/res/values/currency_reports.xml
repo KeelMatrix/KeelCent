@@ -3,7 +3,6 @@
     <string name="fx_missing_in">Missing %1$s value</string>
     <string name="fx_budget_unit">Limit currency</string>
     <string name="fx_chart_currency">Chart currency</string>
-    <string name="fx_originals">Original amounts</string>
     <string name="fx_missing_amounts">Partial total in %1$s. Missing conversions — %2$d.</string>
     <string name="fx_balances">Balances</string>
     <string name="fx_partial_balance">Partial balance. Missing conversions — %1$d.</string>

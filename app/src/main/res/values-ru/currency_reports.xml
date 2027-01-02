@@ -3,7 +3,6 @@
     <string name="fx_missing_in">Нет суммы в %1$s</string>
     <string name="fx_budget_unit">Валюта лимита</string>
     <string name="fx_chart_currency">Валюта графиков</string>
-    <string name="fx_originals">Исходные суммы</string>
     <string name="fx_missing_amounts">Итог в %1$s неполный. Без пересчёта — %2$d.</string>
     <string name="fx_balances">Балансы</string>
     <string name="fx_partial_balance">Неполный баланс. Без пересчёта — %1$d.</string>

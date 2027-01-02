@@ -1,3 +1,13 @@
+# Release verification · 1.1.0
+
+## Income, expenses and reporting
+
+The development and release host suites passed 233 tests per variant. Coverage includes populated upgrades from Room 1–8, matching wallets for different participants, repeat processing after reopening SQLite, manual settlement and deletion during rate retrieval, historical estimates, negative balances, partial totals and drill-downs. Lint reported no errors on all three variants.
+
+A Samsung Galaxy S24 Ultra ran an isolated build with the same application sources, a separate application ID and no Firebase configuration. A temporary instrumented test used only a synthetic local profile. In Russian, it entered 12 USD of income in a KZT profile, verified the USD wallet was selected, created a category from the picker and saved without a conversion prompt. For an expense it selected the dollar wallet and checked that the amount currency changed to USD. It saved 3 USD and verified the increase of 9 USD in the wallet, an automatic dated KZT estimate and access to both display modes. The test packages were removed afterwards.
+
+This exercise covered the local workflow. It did not install a signed upgrade over a personal ledger or repeat a live two-person Firebase session. For release checks use the [operator instructions](release.md). For a manual regression repeat the income and expense steps on a test profile, verify the original amounts after restart, then disconnect before entering a new currency pair. Reconnect and check the posting date and rate source. Check that a manual settlement survives refresh.
+
 # Release verification · 1.0.1
 
 ## Account selection

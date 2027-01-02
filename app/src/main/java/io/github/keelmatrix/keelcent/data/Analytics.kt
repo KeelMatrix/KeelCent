@@ -98,6 +98,16 @@ fun List<Entry>.flow(unit: MoneyUnit, filter: HistoryFilter = HistoryFilter()): 
     return result.snapshot(filter)
 }
 
+/** Original amounts only. Missing amounts are a subset, never a second copy of known postings. */
+internal fun List<Entry>.originalFlows(
+    filter: HistoryFilter, missingIn: MoneyUnit? = null
+): Map<MoneyUnit, CashFlow> = asSequence()
+    .filter { it.kind != Kind.TRANSFER && (missingIn == null || it.amountIn(missingIn) == null) }
+    .groupBy { it.unit }.toSortedMap(compareBy({ it.name }, { it.scale }))
+    .mapValues { (currency, items) ->
+        items.flow(currency, filter.copy(originalUnit = currency, missingIn = missingIn ?: filter.missingIn))
+    }
+
 data class FlowPoint(val span: DateSpan, val flow: CashFlow)
 data class BalancePoint(val span: DateSpan, val balance: Measure)
 enum class Breakdown { CATEGORY, SUBCATEGORY, PAYER, CREATOR, ACCOUNT, CURRENCY, RECURRENCE }
@@ -123,6 +133,8 @@ class Analytics internal constructor(
     private val startIndex = grain.index(span.start)
     private val rows = filter.entries(profile)
     val flow = rows.flow(unit, filter)
+    val originalFlows by lazy { rows.originalFlows(filter) }
+    val unpricedFlows by lazy { rows.originalFlows(filter, unit) }
 
     private fun average(period: Grain): Long? {
         if (flow.expenses.missing != 0) return null

@@ -4,6 +4,9 @@ import androidx.room.withTransaction
 import io.github.keelmatrix.keelcent.cloud.Right
 import io.github.keelmatrix.keelcent.cloud.fields
 import io.github.keelmatrix.keelcent.data.*
+import io.github.keelmatrix.keelcent.rates.RateSnapshot
+import io.github.keelmatrix.keelcent.rates.missingTargets
+import io.github.keelmatrix.keelcent.rates.priced
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
@@ -129,7 +132,7 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
                     val actor = actor()
                     val writes = Writer(dao, actor).persist(snapshot, next)
                     check(writes.size == additions.size && writes.all { it.before == null })
-                    journal(writes, actor, binding)
+                    journal(writes, actor, binding, next)
                     check(active())
                     additions.size
                 }
@@ -139,14 +142,73 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
         return total
     }
 
-    private suspend fun journal(writes: List<EntryWrite>, actor: String, binding: Binding?, savedRevision: Long? = null) {
+    private suspend fun journal(
+        writes: List<EntryWrite>, actor: String, binding: Binding?, profile: Profile, savedRevision: Long? = null
+    ) {
+        if (writes.isEmpty()) return
+        val groups = profile.categories.associateBy { it.id }
         for ((before, entry) in writes) {
             val event = LedgerEvent(newId(), entry.profileId, entry.id, uid ?: actor, label,
                 entry.audit.updatedAt, before?.fields()?.json(), entry.fields().json(),
                 if (binding?.linked == true) 0 else -1)
             dao.appendLocal(event)
+            val audit = entry.audit
+            if (audit.deletedAt == null && entry.domain(groups).missingTargets(profile).isNotEmpty()) {
+                dao.enqueue(RateRequest(entry.id, audit.revision, audit.updatedAt, audit.updatedBy))
+            } else if (before != null) dao.clearRequest(entry.id)
             if (savedRevision != null) lastSave = SaveHint(entry.profileId, savedRevision, event.eventId)
         }
+    }
+
+    internal suspend fun hasRateRequests(): Boolean = dao.rateProfiles(uid).isNotEmpty()
+
+    /** Fetch outside Room. Re-read the exact local posting and current grant before committing.
+     * An edit, replacement, deletion or revocation during the request invalidates the result. */
+    internal suspend fun completeRates(
+        active: () -> Boolean,
+        lookup: suspend (LocalDate) -> RateSnapshot?
+    ): Int {
+        var completed = 0
+        val pending = dao.rateProfiles(uid).toSet()
+        if (pending.isEmpty()) return 0
+        for (row in db.sync().visible(uid)) {
+            if (!active()) break
+            if (row.id !in pending || row.audit.deletedAt != null) continue
+            val binding = db.sync().metadata(row.id)
+            if (!readable(binding) || binding?.conflictAt != null) continue
+            val requests = dao.requests(row.id)
+            if (requests.isEmpty()) continue
+            for (request in requests) {
+                if (!active()) return completed
+                val original = dao.entry(row.id, request.entryId) ?: continue
+                if (!request.matches(original)) continue
+                dao.attempted(request.entryId, request.revision, System.currentTimeMillis())
+                val rates = lookup(LocalDate.ofEpochDay(original.localDay)) ?: continue
+                db.withTransaction {
+                    val current = db.sync().visible(uid).singleOrNull { it.id == row.id } ?: return@withTransaction
+                    val grant = db.sync().metadata(row.id)
+                    if (!active() || current.audit.deletedAt != null || !readable(grant) ||
+                        grant?.conflictAt != null || grant?.sharedOwner != binding?.sharedOwner) return@withTransaction
+                    if (dao.entry(row.id, original.id) != original) return@withTransaction
+                    val profile = scoped(dao.read(current, listOf(original)).domain(), grant, original.id)
+                    val entry = profile.entries.single()
+                    if (!profile.can(Change.Save(entry))) return@withTransaction
+                    val targets = entry.missingTargets(profile)
+                    if (targets.isEmpty()) dao.clearRequest(entry.id)
+                    val updated = entry.priced(targets, rates)
+                    if (updated !== entry) {
+                        change(profile, Change.Save(updated))
+                        check(active())
+                        completed++
+                    }
+                }
+            }
+        }
+        return completed
+    }
+
+    private fun RateRequest.matches(entry: EntryRow) = entry.audit.let {
+        it.deletedAt == null && revision == it.revision && updatedAt == it.updatedAt && updatedBy == it.updatedBy
     }
 
     private suspend fun actor(): String {
@@ -197,7 +259,7 @@ class LedgerStore(private val db: KeelDatabase, private val uid: String? = null,
             val actor = actor()
             val writes = Writer(dao, actor).persist(persisted, next)
             check(writes.size == if (target != null || command is Change.Post) 1 else 0)
-            journal(writes, actor, binding, next.revision.takeIf { command is Change.Save })
+            journal(writes, actor, binding, next, next.revision.takeIf { command is Change.Save })
         }
     }
 }

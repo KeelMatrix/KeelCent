@@ -41,6 +41,9 @@ class MigrationTest {
     @Test
     fun migrateVersionSevenWithImportedProfile() = migrate(7, MoneyUnit.USD)
 
+    @Test
+    fun migrateVersionEightWithoutRepricingExistingEntries() = migrate(8, MoneyUnit.USD)
+
     private fun migrate(version: Int, unit: MoneyUnit) = runBlocking(Dispatchers.IO) {
         val context: Context = RuntimeEnvironment.getApplication()
         val file = "migrate.db"
@@ -91,7 +94,7 @@ class MigrationTest {
                     val skipped = occurrenceId("schedule", LocalDate.ofEpochDay(19999))
                     sql.execSQL("INSERT INTO skips VALUES ('$skipped','p','schedule',19999,$meta)")
                 }
-                if (version == 7) sql.execSQL("INSERT INTO restore_receipts VALUES ('p','hash','imported')")
+                if (version >= 7) sql.execSQL("INSERT INTO restore_receipts VALUES ('p','hash','imported')")
                 sql.version = version
             }
             val db = KeelDatabase.open(context, file)
@@ -128,9 +131,10 @@ class MigrationTest {
                 assertEquals(mapOf(unit to 875L), profile.balances)
                 assertEquals("Tea", profile.entries.single().note.en)
                 assertEquals(profile.members.single().id, profile.entries.single().memberId)
-                assertEquals(8, db.openHelper.readableDatabase.version)
+                assertEquals(9, db.openHelper.readableDatabase.version)
+                assertEquals(true, db.ledger().requests("p").isEmpty())
                 assertEquals(true, db.downloads().list("owner").isEmpty())
-                if (version == 7) assertEquals(true, db.restores().duplicate("owner", "imported"))
+                if (version >= 7) assertEquals(true, db.restores().duplicate("owner", "imported"))
             } finally {
                 db.close()
             }

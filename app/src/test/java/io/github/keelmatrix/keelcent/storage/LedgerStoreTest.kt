@@ -2,6 +2,7 @@ package io.github.keelmatrix.keelcent.storage
 
 import androidx.room.withTransaction
 import io.github.keelmatrix.keelcent.data.*
+import io.github.keelmatrix.keelcent.rates.RateSnapshot
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
@@ -60,6 +61,54 @@ class LedgerStoreTest {
         date = LocalDate.of(2026, 3, 31), note = LocalName("Зелёный базар"),
         time = LocalTime.of(23, 45, 12, 456), zone = "Asia/Almaty"
     )
+
+    private fun rates(day: LocalDate) = RateSnapshot(day, 1L, mapOf(
+        day.minusDays(2) to mapOf("USD" to 1.toBigDecimal(), "KZT" to 500.toBigDecimal())
+    ))
+
+    @Test fun offlinePricingResumesAfterRestartWithoutReplacingSettlements() = runBlocking(Dispatchers.IO) {
+        val id = store.create("Rates", MoneyUnit.KZT, "Card", 0)
+        val p = read(id)
+        val draft = p.expense().copy(unit = MoneyUnit.USD)
+        val pending = p.applyAndRead(Change.Save(draft))
+        assertEquals(1, pending.pending(MoneyUnit.KZT))
+        assertEquals(0, (store as LedgerStore).completeRates({ true }) { null })
+        reopen()
+        assertTrue((store as LedgerStore).hasRateRequests())
+        assertEquals(1, (store as LedgerStore).completeRates({ true }, ::rates))
+        val priced = read(id)
+        val saved = priced.entries.single()
+        assertEquals(draft.amount, saved.amount)
+        assertEquals(draft.date.minusDays(2), saved.quotes.getValue(MoneyUnit.KZT).effectiveDate)
+        assertEquals(-512500L, priced.accountBalance(draft.accountId))
+        assertEquals(0, (store as LedgerStore).completeRates({ true }, ::rates))
+        val manual = saved.copy(quotes = mapOf(MoneyUnit.KZT to Quote(511000)))
+        priced.applyAndRead(Change.Save(manual))
+        assertFalse((store as LedgerStore).hasRateRequests())
+        assertEquals(-511000L, read(id).accountBalance(draft.accountId))
+    }
+
+    @Test fun pendingEstimateCannotRaceManualEditOrDeletion() = runBlocking(Dispatchers.IO) {
+        val id = store.create("Race", MoneyUnit.KZT, "Card", 0)
+        val p = read(id)
+        val pending = p.applyAndRead(Change.Save(p.expense().copy(unit = MoneyUnit.USD)))
+        val original = pending.entries.single()
+        val automatic = store as LedgerStore
+        assertEquals(0, automatic.completeRates({ false }, ::rates))
+        assertEquals(0, automatic.completeRates({ true }) {
+            store.change(pending, Change.Save(original.copy(quotes = mapOf(MoneyUnit.KZT to Quote(31)))))
+            rates(it)
+        })
+        val settled = read(id)
+        assertEquals(-31L, settled.accountBalance(original.accountId))
+        val next = settled.applyAndRead(Change.Save(p.expense().copy(unit = MoneyUnit.USD)))
+        assertEquals(0, automatic.completeRates({ true }) {
+            store.change(next, Change.Trash(next.entries.single { it.id != original.id }, true))
+            rates(it)
+        })
+        assertTrue(read(id).trash.single().quotes.isEmpty())
+        assertFalse(automatic.hasRateRequests())
+    }
 
     @Test
     fun editsDeletionAndRestoreSurviveReopenWithOriginalCurrencyAndTime() = runBlocking(Dispatchers.IO) {

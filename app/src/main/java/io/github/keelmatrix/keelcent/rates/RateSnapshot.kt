@@ -16,6 +16,26 @@ internal class RateSnapshot(
     private val days = rows.keys.filter { it <= date && it >= date.minusDays(7) }.sortedDescending()
     val latest: LocalDate? get() = days.firstOrNull()
 
+    fun forDay(day: LocalDate): RateSnapshot {
+        require(day <= date && day >= date.minusDays(6))
+        return if (day == date) this else RateSnapshot(day, fetchedAt, rows, refreshFailed)
+    }
+
+    /** Revalue signed wallet balances without the per-transaction input cap. */
+    fun balance(amount: Long, original: MoneyUnit, target: MoneyUnit): Long? {
+        if (original == target || amount == 0L) return amount
+        val table = days.firstNotNullOfOrNull { day ->
+            rows.getValue(day).takeIf { original.name in it && target.name in it }
+        } ?: return null
+        return try {
+            BigDecimal.valueOf(amount, original.scale).multiply(table.getValue(target.name))
+                .divide(table.getValue(original.name), target.scale, RoundingMode.HALF_EVEN)
+                .movePointRight(target.scale).longValueExact()
+        } catch (_: ArithmeticException) {
+            null
+        }
+    }
+
     fun quote(amount: Long, original: MoneyUnit, target: MoneyUnit): Quote? {
         if (amount !in 1..original.maximum || original.name == target.name) return null
         val day = days.firstOrNull { date ->

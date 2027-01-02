@@ -106,6 +106,10 @@ internal class RateRepository(
 
     /** Manual refresh bypasses the normal freshness check, never the transaction date. */
     suspend fun snapshot(date: LocalDate, automatic: Boolean, force: Boolean = false): RateSnapshot? =
+        weekSnapshot(date, automatic, force)?.forDay(date)
+
+    /** Keep the week's lookback for many read-only report days in the same provider window. */
+    internal suspend fun weekSnapshot(date: LocalDate, automatic: Boolean, force: Boolean = false): RateSnapshot? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val currentDay = today()
@@ -140,7 +144,7 @@ internal class RateRepository(
                 // Keep each daily table intact so a cross always uses one provider observation.
                 val sources = listOfNotNull(cached, read(week.plusWeeks(1)), read(week.minusWeeks(1)))
                 val days = mutableMapOf<LocalDate, Week>()
-                val eligible = date.minusDays(7)..date
+                val eligible = week.minusDays(7)..date
                 for (source in sources) for (day in source.rows.keys) {
                     if (day !in eligible) continue
                     val prior = days[day]

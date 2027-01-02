@@ -9,8 +9,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [IdentityRow::class, ActorRow::class, ProfileRow::class, MemberRow::class,
         AccountRow::class, CategoryRow::class, EntryRow::class, BudgetRow::class, FavoriteRow::class,
         Binding::class, LedgerEvent::class, ScheduleRow::class, SkipRow::class, PlanRow::class,
-        RestoreReceipt::class, Download::class, DownloadRow::class, DownloadEvent::class, BindingDelta::class],
-    version = 8, exportSchema = true
+        RestoreReceipt::class, Download::class, DownloadRow::class, DownloadEvent::class, BindingDelta::class, RateRequest::class],
+    version = 9, exportSchema = true
 )
 abstract class KeelDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
@@ -25,7 +25,7 @@ abstract class KeelDatabase : RoomDatabase() {
         fun open(context: Context, name: String): KeelDatabase =
             Room.databaseBuilder(context.applicationContext, KeelDatabase::class.java, name)
                 .addMigrations(chronologyIndex, multiCurrency, syncMigration, collaborationMigration,
-                    planningMigration, restoreMigration, downloadMigration)
+                    planningMigration, restoreMigration, downloadMigration, rateMigration)
                 .build()
 
         private val chronologyIndex = object : Migration(1, 2) {
@@ -62,6 +62,24 @@ abstract class KeelDatabase : RoomDatabase() {
 
 @Dao
 interface LedgerDao {
+    @Query("""SELECT DISTINCT e.profileId FROM rate_requests r JOIN entries e ON e.id=r.entryId
+        JOIN profiles p ON p.id=e.profileId LEFT JOIN bindings b ON p.id=b.profileId
+        WHERE b.uid IS :uid AND IFNULL(b.blocked,0)=0 AND p.deletedAt IS NULL AND e.deletedAt IS NULL
+        AND e.revision=r.revision AND e.updatedAt=r.updatedAt AND e.updatedBy=r.updatedBy""")
+    suspend fun rateProfiles(uid: String?): List<String>
+
+    @Upsert suspend fun enqueue(request: RateRequest)
+    @Query("DELETE FROM rate_requests WHERE entryId = :id")
+    suspend fun clearRequest(id: String)
+    @Query("""SELECT r.* FROM rate_requests r JOIN entries e ON e.id=r.entryId
+        WHERE e.profileId=:profile AND e.deletedAt IS NULL AND e.revision=r.revision
+        AND e.updatedAt=r.updatedAt AND e.updatedBy=r.updatedBy
+        ORDER BY r.attempt, r.entryId LIMIT 32""")
+    suspend fun requests(profile: String): List<RateRequest>
+
+    @Query("UPDATE rate_requests SET attempt=:at WHERE entryId=:id AND revision=:revision")
+    suspend fun attempted(id: String, revision: Long, at: Long)
+
 
     @Query("""SELECT DISTINCT s.profileId FROM schedules s
         JOIN profiles p ON p.id=s.profileId LEFT JOIN bindings b ON p.id=b.profileId

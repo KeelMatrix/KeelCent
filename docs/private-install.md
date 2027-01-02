@@ -4,7 +4,7 @@ GitHub provides the [source code](https://github.com/KeelMatrix/KeelCent). For a
 
 ## Install on Android 10 or later
 
-1. Get `keelcent-1.0.1.apk` directly from the person running your KeelCent instance. Confirm the SHA-256 checksum with them through a trusted channel. If it differs, stop.
+1. Get `keelcent-1.1.0.apk` directly from the person running your KeelCent instance. Confirm the SHA-256 checksum with them through a trusted channel. If it differs, stop.
 2. Save the APK to your phone and open it in Files. If Android prompts, allow **Install unknown apps** for that file manager only. Tap **Install**, then turn off the permission again. Keep Play Protect enabled. If installation is blocked by device policy, ask the device administrator. [Android installation guidance](https://developer.android.com/distribute/marketing-tools/alternative-distribution)
 3. Open **KeelCent**. The release package is `io.github.keelmatrix.keelcent`. The two development installations use separate storage and can stay installed. To move your own profile, follow the [manual backup and restore steps](portability.md#restore-or-migrate).
 

@@ -39,14 +39,16 @@ Open **KeelCent**, name your profile, choose a currency and create your first ac
 
 | To… | Open… |
 | --- | --- |
-| Record an expense, income or transfer | **+**. The amount starts in the profile currency. The account picker prefers a wallet in that currency. You can change either. |
+| Record an expense, income or transfer | **+**. Choose the currency or the account once. Use **+** next to the category grid to create a category without leaving the draft. |
 | Find a payment or correct a mistake | **History**. Combine search and filters, save a selection or review a transaction’s change history. |
 | Plan upcoming payments | **Settings → Recurring transactions**. Preview scheduled entries, pause a schedule or skip a date. |
 | Track a spending limit | **Budgets**. Set a profile or category limit, enable rollover and inspect the transactions behind a period. |
 | Compare periods or explain a total | **Reports**. Select a chart value to open the matching transactions. See [calculation definitions](docs/reports.md). |
 | Change language or theme | **Settings**. English, Russian, light, dark and system preferences are personal. |
 
-A purchase in euros can settle on a dollar card. Enter the original euro amount, then use a dated estimate or enter the actual dollar charge. KeelCent flags incomplete totals and keeps the original amount. Refreshing [exchange rates](docs/exchange-rates.md) leaves recorded conversions unchanged. Transfers affect account balances without counting as income or spending.
+Choose **By currency** on Home or in Reports to see original amounts, or select a currency for a combined view. KeelCent uses dated [exchange rates](docs/exchange-rates.md) for income and spending. You can always save offline. An **≈** marks an estimate.
+
+To record a euro purchase on a dollar card, select the card, then use **Change currency without switching accounts** in the account picker. Enter the actual dollar charge in the conversion panel if you know it. Transfers affect balances without counting as income or spending.
 
 ## Data, privacy and backups
 

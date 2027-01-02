@@ -2,6 +2,15 @@
 
 This file summarizes user-visible changes by [source release](https://github.com/KeelMatrix/KeelCent/releases). Dates use the GitHub release publication date in UTC. Signed APKs come from the operator of each instance.
 
+## [1.1.0](https://github.com/KeelMatrix/KeelCent/releases/tag/1.1.0) · 2027-01-02
+
+### Changed
+
+- Select a currency or wallet once for income and expenses. Add a category or wallet while keeping the transaction draft.
+- Save without a conversion prompt. Dated estimates fill missing rates where available. Offline entries retain their original amounts and can receive missing estimates later.
+- Switch between original and combined totals on Home and in Reports. Current wallet valuations stay separate from historical cash flow.
+- Room upgrades from schema 8 to 9 with a device-local rate queue. Existing transactions, manual settlements and transfer legs are preserved.
+
 ## [1.0.1](https://github.com/KeelMatrix/KeelCent/releases/tag/1.0.1) · 2026-12-28
 
 ### Fixed

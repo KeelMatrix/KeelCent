@@ -1,6 +1,12 @@
 # Reports and filters
 
-Reports read the active Room snapshot. They work offline, require viewing permission and never download transactions, exchange rates or member details. Analytics causes no additional Firestore reads. The app keeps the reporting currency separate from an account's currency, the profile default and each recorded currency.
+Reports read the active Room snapshot. They work offline, require viewing permission and never download transactions or member details directly. Optional valuation uses [public reference tables](exchange-rates.md). Analytics causes no additional Firestore reads. The app keeps the reporting currency separate from an account's currency, the profile default and each recorded currency.
+
+## Display currency
+
+Home and the Reports overview share a choice stored per identity and profile on the device. **By currency** groups original income and spending by code and precision. Select a code to combine cash flows using each transaction’s dated conversion. If no quote is recorded the app can use a dated display estimate. Saved settlements always win. Original records and exports stay unchanged. Totals show unpriced rows separately in their original units. Select a row to see its transactions.
+
+Home also shows a current estimate of the combined wallet balance when all required rates and postings are available. It converts signed wallet totals once per currency and keeps separate balances visible. Other charts use the unit in the date header. Wallet history and budgets retain their own units.
 
 ## Exploring a ledger
 

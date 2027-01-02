@@ -7,9 +7,10 @@ The [ExchangeRate-API open endpoint](https://www.exchangerate-api.com/docs/free)
 ## Using estimates
 
 * **Settings → Exchange rates** offers a manual refresh, automatic intervals of 6, 12 or 24 hours, or manual updates only. The default is 12 hours. The preference follows the active identity on this device. Android schedules network work opportunistically. Manual mode still allows cached suggestions.
-* Enter an amount, choose the transaction currency and open the conversion row. A suggestion marked **≈** is a reference estimate. Check its effective date and tap **Use estimate** to accept. Alternatively enter the actual amount or a manual rate. Each side of a transfer can use a different currency and amount.
-* A refresh changes suggestions only. Existing amounts, saved quotes and fields being edited stay unchanged. To complete a missing conversion, edit the original entry, open conversions, choose a dated estimate or enter the settlement, then save. A change of transaction date removes dated estimates from the draft while retaining manual conversions.
-* Without a usable rate, save the original amount and leave the conversion blank. The normal partial-total indicators apply. A future or much older rate is never substituted. A duplicate starts without historical conversions.
+* Save income and expenses in their original currency. A matching wallet balance is exact even if a reporting rate is unavailable. The app fills missing estimates for the profile, active wallets and applicable expense budgets using the transaction day. No conversion confirmation is needed. Open the conversion row for an actual settlement or manual rate. Transfers retain their independent legs and review step.
+* The provider publishes daily reference rates. A saved estimate records its effective observation date and rate. It may differ from an intraday bank quote. A date change discards estimates in the draft. Duplicates start with no inherited quotes. Refreshes leave recorded rates and direct amounts intact.
+* Offline saves can use a cached observation. Local pending postings are retried during foreground use and by network-constrained background work when updates are enabled. A completion requires edit permission. Manual mode allows cached data. Unsupported pairs remain visible in original units. You can enter a settlement later.
+* Home and Reports can value older transactions in a newly selected currency using dated tables. These read-only estimates do not rewrite history, settle an unknown wallet amount or enter a backup.
 
 ## Data and privacy
 

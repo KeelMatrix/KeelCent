@@ -96,8 +96,8 @@ internal fun CurrencySheet(current: MoneyUnit, dismiss: () -> Unit, select: (Mon
                     LazyColumn(Modifier.weight(1f, fill = false).selectableGroup()) {
                         items(matches, key = { it.name }) { unit ->
                             Row(Modifier.fillMaxWidth().selectable(current == unit, role = Role.RadioButton) {
-                                select(unit)
                                 dismiss()
+                                select(unit)
                             }.heightIn(min = 54.dp).padding(6.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Text(unit.name, modifier = Modifier.widthIn(min = 52.dp),

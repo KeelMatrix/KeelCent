@@ -238,7 +238,7 @@ private fun ScheduleEditor(model: KeelViewModel, profile: Profile, editing: Sche
     val back = { if (entering && value != null) entering = false else close() }
     BackHandler(onBack = back)
     if (entering || value == null) {
-        AddTransaction(profile, model.today, profile.favorites, back, initial = value, template = true) {
+        AddTransaction(profile, model.today, profile.favorites, back, initial = value, template = true, model = model) {
             draft = it
             entering = false
         }

@@ -107,6 +107,7 @@ internal fun ExchangeRates(model: KeelViewModel) {
                             selected = interval == hours, role = Role.RadioButton,
                             onClick = {
                                 RateRepository.configure(context, hours)
+                                model.reconcileRates()
                                 interval = hours
                             }), verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = interval == hours, onClick = null)

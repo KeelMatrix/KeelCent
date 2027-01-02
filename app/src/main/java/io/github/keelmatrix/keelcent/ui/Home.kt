@@ -20,6 +20,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.keelmatrix.keelcent.R
+import io.github.keelmatrix.keelcent.rates.RateRepository
+import io.github.keelmatrix.keelcent.rates.currentBalance
+import androidx.compose.ui.platform.LocalContext
 import io.github.keelmatrix.keelcent.cloud.Right
 import io.github.keelmatrix.keelcent.data.*
 import java.time.LocalDate
@@ -36,10 +39,13 @@ fun Home(
     profile: Profile, today: LocalDate, masked: Boolean, onMask: () -> Unit,
     onPanel: (Panel) -> Unit, onEntry: (Entry) -> Unit, onHistory: () -> Unit,
     onFilter: (HistoryFilter) -> Unit, cloudAction: @Composable () -> Unit = {},
+    unit: MoneyUnit = profile.unit, separate: Boolean = false, choose: ((MoneyUnit?) -> Unit)? = null,
     onRecurring: () -> Unit = {}
 ) {
     val month = YearMonth.from(today)
-    val summary = remember(profile, month) { profile.monthSummary(month) }
+    val priced = profile.displayRates(unit, listOf(DateSpan(month.atDay(1), month.atEndOfMonth())),
+        choose != null && !separate && !masked)
+    val summary = remember(priced, month, unit) { priced.monthSummary(month, unit) }
     val budgets = remember(profile, today) { profile.budgetResults(today) }
     val upcoming = remember(profile, today) { profile.upcoming(Instant.now(), 3) }
     LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
@@ -69,7 +75,9 @@ fun Home(
                     }
                 }
             }
-            Balance(profile, month, summary, masked, onMask, { onPanel(Panel.ACCOUNTS) }, onFilter)
+            if (choose != null && !masked) TotalsPicker(profile, unit, separate, choose)
+            Balance(priced, month, summary, masked, onMask, { onPanel(Panel.ACCOUNTS) }, onFilter,
+                unit, separate, today)
             Spacer(Modifier.height(14.dp))
             Surface(shape = RoundedCornerShape(22.dp)) {
                 Column(Modifier.padding(horizontal = 18.dp).padding(top = 10.dp, bottom = 12.dp)) {
@@ -143,7 +151,8 @@ fun Home(
 @Composable
 private fun Balance(
     profile: Profile, month: YearMonth, summary: MonthSummary, masked: Boolean, onMask: () -> Unit,
-    accounts: () -> Unit, filter: (HistoryFilter) -> Unit
+    accounts: () -> Unit, filter: (HistoryFilter) -> Unit,
+    target: MoneyUnit, separate: Boolean, today: LocalDate
 ) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF504CCE))) {
         Canvas(Modifier.matchParentSize()) {
@@ -171,6 +180,15 @@ private fun Balance(
             if (largeText) Text(monthName(month), style = MaterialTheme.typography.labelMedium, color = Color.White)
             val units = profile.balances.keys.sortedWith(
                 compareByDescending<MoneyUnit> { it == profile.unit }.thenBy { it.name })
+            if (!masked && !separate && units.any { it != target }) {
+                val lookup = rateLookup(today, RateRepository.enabled(LocalContext.current))
+                val value = remember(profile, target, lookup.rates) { profile.currentBalance(target, lookup.rates) }
+                if (value != null) {
+                    Text(stringResource(R.string.fx_today), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    Fitted("≈ " + money(value, target), MaterialTheme.typography.headlineLarge.copy(
+                        color = Color.White, fontWeight = FontWeight.Bold), Modifier.fillMaxWidth())
+                }
+            }
             for (unit in units) {
                 val missing = profile.pending(unit)
                 Row(Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.accounts),
@@ -194,16 +212,20 @@ private fun Balance(
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.22f))
             Spacer(Modifier.height(7.dp))
-            val longest = if (masked) 0 else maxOf(money(summary.income, profile.unit).length,
-                money(summary.spent, profile.unit).length)
+            val longest = if (masked) 0 else maxOf(money(summary.income, target).length,
+                money(summary.spent, target).length)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 maxItemsInEachRow = if (largeText || longest > 13) 1 else 2) {
                 listOf(Kind.INCOME, Kind.EXPENSE).forEach { kind ->
                     val income = kind == Kind.INCOME
                     val missing = if (income) summary.missingIncome else summary.missingExpenses
                     val originals = if (income) summary.incomeByUnit else summary.spendingByUnit
+                    val pending = remember(profile, month, target, kind, missing) {
+                        if (missing == 0) emptyMap() else HistoryFilter(month, kind, missingIn = target)
+                            .entries(profile).groupBy { it.unit }.mapValues { (_, rows) -> rows.map { it.amount }.checkedSum() }
+                    }
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable {
-                        filter(HistoryFilter(month, kind, unit = profile.unit))
+                        filter(HistoryFilter(month, kind))
                     }
                         .padding(vertical = 5.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -215,24 +237,27 @@ private fun Balance(
                         }
                         Spacer(Modifier.height(3.dp))
                         val estimated = if (income) summary.estimatedIncome else summary.estimatedExpenses
-                        Fitted(if (masked) "••••" else (if (estimated) "≈ " else "") +
-                            money(if (income) summary.income else summary.spent, profile.unit),
-                            MaterialTheme.typography.titleMedium.copy(color = Color.White, textAlign = TextAlign.Start),
-                            Modifier.fillMaxWidth())
-                        if (missing > 0) {
+                        val known = if (income) summary.income else summary.spent
+                        if (masked || originals.isEmpty() || !separate && known != 0L) {
+                            Fitted(if (masked) "••••" else (if (estimated) "≈ " else "") + money(known, target),
+                                MaterialTheme.typography.titleMedium.copy(color = Color.White),
+                                Modifier.fillMaxWidth())
+                        }
+                        if (!masked && !separate && missing > 0) {
                             Text(stringResource(R.string.fx_pending_count, missing),
                                 Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable {
-                                    filter(HistoryFilter(month, kind, missingIn = profile.unit))
+                                    filter(HistoryFilter(month, kind, missingIn = target))
                                 }.padding(vertical = 8.dp),
                                 color = Color.White, style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold)
-                            Text(stringResource(R.string.fx_originals), color = Color.White,
-                                style = MaterialTheme.typography.labelSmall)
-                            originals.forEach { (unit, amount) ->
-                                Fitted(if (masked) "••••" else money(amount, unit),
+                        }
+                        if (!masked) {
+                            (if (separate) originals else pending).forEach { (unit, amount) ->
+                                Fitted(money(amount, unit),
                                     MaterialTheme.typography.bodyMedium.copy(color = Color.White),
                                     Modifier.fillMaxWidth().clickable {
-                                        filter(HistoryFilter(month, kind, originalUnit = unit))
+                                        filter(HistoryFilter(month, kind, originalUnit = unit,
+                                            missingIn = target.takeUnless { separate }))
                                     }.padding(vertical = 4.dp))
                             }
                         }

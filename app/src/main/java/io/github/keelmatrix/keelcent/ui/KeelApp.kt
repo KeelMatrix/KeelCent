@@ -108,7 +108,14 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var drill by rememberSaveable { mutableStateOf<HistoryFilter?>(null) }
     var sharedQuery by rememberSaveable { mutableStateOf<ReportQuery?>(null) }
-    var chartUnit by rememberSaveable(profile.unit) { mutableStateOf(profile.unit) }
+    var selection by rememberSaveable { mutableStateOf(model.totalsPreference()) }
+    val chartUnit = MoneyUnit.entries.find { it.name == selection } ?: profile.unit
+    val separate = selection == "native"
+    fun showTotals(next: MoneyUnit?) {
+        val value = next?.name ?: "native"
+        selection = value
+        model.rememberTotals(value)
+    }
     val active = sharedQuery
     val historyQuery = remember(active, today, profile) {
         when {
@@ -177,7 +184,7 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                             if (initialId != null && initial == null) {
                                 LaunchedEffect(initialId) { adding = false }
                             } else key(profile.id, initialId, duplicate) {
-                                AddTransaction(profile, today, profile.favorites, ::back, initial, duplicate) { entry ->
+                                AddTransaction(profile, today, profile.favorites, ::back, initial, duplicate, model = model) { entry ->
                                     model.save(entry) {
                                         if (initial == null) {
                                             state.removeState("HOME-${profile.id}")
@@ -188,9 +195,18 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                                 }
                             }
                         }
-                        drill != null -> History(profile, today, drill!!, { entryId = it.id }, ::back,
-                            displayUnit = if (tab == Page.REPORTS) chartUnit else null,
-                            onExport = { model.openFiles(it) }) { drill = it }
+                        drill != null -> {
+                            val scopeFilter = checkNotNull(drill)
+                            val report = panel == null && (tab == Page.REPORTS || tab == Page.HOME)
+                            val span = remember(profile, scopeFilter, today) {
+                                ReportQuery(scopeFilter, PeriodPreset.CUSTOM).span(profile, today)
+                            }
+                            val display = profile.displayRates(chartUnit, listOf(span),
+                                report && !separate && !masked && scopeFilter.originalUnit == null)
+                            History(display, today, scopeFilter, { entryId = it.id }, ::back,
+                                displayUnit = if (report) chartUnit else null,
+                                onExport = { model.openFiles(it) }) { drill = it }
+                        }
                         visiblePanel == Panel.TRASH -> Trash(model, profile, { model.trash(it, false) }, ::back)
                         visiblePanel == Panel.RECURRING -> Recurring(model, profile, ::back)
                         visiblePanel == Panel.BUDGETS -> Budgets(profile, today, model::setBudget, {
@@ -200,6 +216,7 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                             when (tab) {
                                 Page.HOME -> Home(
                                     profile, today, model.preferences.masked,
+                                    unit = chartUnit, separate = separate, choose = ::showTotals,
                                     onMask = { model.prefer(model.preferences.copy(masked = !model.preferences.masked)) },
                                     onPanel = { panel = it }, onEntry = { entryId = it.id },
                                     onHistory = {
@@ -219,7 +236,7 @@ private fun Workspace(model: KeelViewModel, profile: Profile) {
                                 Page.REPORTS -> Reports(profile, today, sharedQuery, { sharedQuery = it },
                                     model.preferences.masked,
                                     unmask = { model.prefer(model.preferences.copy(masked = false)) },
-                                    unit = chartUnit, setUnit = { chartUnit = it },
+                                    unit = chartUnit, setUnit = ::showTotals, separate = separate, choose = ::showTotals,
                                     onExport = { model.openFiles(it) },
                                     onBudgets = { panel = Panel.BUDGETS }) { drill = it }
                                 Page.SETTINGS -> Settings(profile, model.preferences,

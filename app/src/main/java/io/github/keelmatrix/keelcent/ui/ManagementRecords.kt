@@ -246,7 +246,7 @@ internal fun ArchiveAction(name: String, explanation: String, enabled: Boolean, 
 }
 
 @Composable
-private fun RecordEditor(
+internal fun RecordEditor(
     title: Int,
     label: Int,
     initialName: String,

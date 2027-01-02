@@ -28,4 +28,16 @@
     <string name="fx_transaction_unit">Валюта операции</string>
     <string name="fx_pending_unit">%1$s · нет пересчёта</string>
     <string name="fx_original">Исходная валюта</string>
+    <string name="fx_precision">Для %1$s допустимо знаков после запятой: %2$d. Исправьте сумму.</string>
+    <string name="fx_no_account">Нет счёта в %1$s</string>
+    <string name="fx_keep_account">Можно использовать счёт «%1$s» (%2$s) с пересчётом или выбрать другой счёт в форме.</string>
+    <string name="fx_use_account">Использовать этот счёт</string>
+    <string name="fx_category_permission">Попросите владельца профиля разрешить создание категорий.</string>
+    <string name="fx_independent">Изменить валюту без смены счёта</string>
+    <string name="fx_separate">По валютам</string>
+    <string name="fx_unpriced">Нет курса</string>
+    <string name="fx_automatic">Автопересчёт · %1$s</string>
+    <string name="fx_today">Баланс по текущим курсам</string>
+    <string name="fx_historical_hint">Приложение проверит недостающие курсы автоматически. Исходные суммы сохранятся.</string>
+    <string name="fx_optional">Можно сохранить исходную сумму без курса.</string>
 </resources>

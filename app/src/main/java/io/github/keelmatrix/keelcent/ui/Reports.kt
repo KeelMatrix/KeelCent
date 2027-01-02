@@ -44,6 +44,7 @@ internal fun Dashboard(
     profile: Profile, report: Analytics, previous: Analytics?,
     onDrill: (HistoryFilter) -> Unit, onBudgets: () -> Unit,
     masked: Boolean = LocalPrivacyMask.current, onUnmask: () -> Unit = {}, refreshing: Boolean = false,
+    separate: Boolean = false,
     header: @Composable () -> Unit
 ) {
     var section by rememberSaveable(profile.id, profile.viewerKey) { mutableStateOf(Section.OVERVIEW) }
@@ -101,7 +102,9 @@ internal fun Dashboard(
         item(key = section.name) {
             Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
                 when (section) {
-                    Section.OVERVIEW -> Overview(report, previous, onDrill)
+                    Section.OVERVIEW -> if (separate && report.originalFlows.isNotEmpty()) {
+                        CurrencyFlows(report.originalFlows, onDrill)
+                    } else Overview(report, previous, onDrill)
                     Section.SPENDING -> Spending(profile, report, previous, onDrill)
                     Section.TRENDS -> Trends(profile, report, onDrill)
                     Section.ACCOUNTS -> WalletChart(report, onDrill)
@@ -190,6 +193,10 @@ private fun Overview(report: Analytics, previous: Analytics?, onDrill: (HistoryF
     val net = flow.net
     val unit = report.unit
     val colors = MaterialTheme.colorScheme
+    if (net.missing > 0) {
+        ReportTitle(stringResource(R.string.fx_unpriced))
+        CurrencyFlows(report.unpricedFlows, onDrill)
+    }
     if (net.count == 0) ManagementHint(stringResource(R.string.dash_empty), Modifier.padding(bottom = 12.dp))
     ReportCard {
         Column(Modifier.fillMaxWidth().clickable(enabled = net.count > 0, role = Role.Button) { onDrill(net.filter) }) {

@@ -53,6 +53,7 @@ internal fun Reports(
     shared: ReportQuery? = null, onChange: ((ReportQuery) -> Unit)? = null,
     masked: Boolean = false, unmask: () -> Unit = {}, onBudgets: () -> Unit = {},
     unit: MoneyUnit = profile.unit, setUnit: (MoneyUnit) -> Unit = {},
+    separate: Boolean = false, choose: ((MoneyUnit?) -> Unit)? = null,
     onExport: ((HistoryFilter) -> Unit)? = null,
     onDrill: (HistoryFilter) -> Unit
 ) {
@@ -70,22 +71,23 @@ internal fun Reports(
     var custom by rememberSaveable { mutableStateOf<DateSpan?>(null) }
     val previous = if (compare) custom ?: span.previous() else null
     val preview = LocalInspectionMode.current
+    val priced = profile.displayRates(unit, listOfNotNull(span, previous), !masked && !preview && choose != null)
     val small = preview || profile.entries.size < 400 && active.search.isEmpty()
-    val ready = remember(profile, span, previous, grain, unit, active, masked) {
-        if (small && !masked) profile.summarize(span, previous, grain, unit, active) else null
+    val ready = remember(priced, span, previous, grain, unit, active, masked) {
+        if (small && !masked) priced.summarize(span, previous, grain, unit, active) else null
     }
     // Keep the text field focused and the selected section alive while an earlier search cancels.
-    var loaded by remember(profile, span, previous, grain, unit, active, masked) { mutableStateOf(ready) }
-    if (!masked && !small) LaunchedEffect(profile, span, previous, grain, unit, active) {
+    var loaded by remember(priced, span, previous, grain, unit, active, masked) { mutableStateOf(ready) }
+    if (!masked && !small) LaunchedEffect(priced, span, previous, grain, unit, active) {
         if (active.search.isNotBlank()) delay(150)
-        loaded = withContext(Dispatchers.Default) { profile.summarize(span, previous, grain, unit, active) }
+        loaded = withContext(Dispatchers.Default) { priced.summarize(span, previous, grain, unit, active) }
     }
     val empty = remember(profile.id, profile.unit, today) {
         profile.copy(entries = emptyList(), accounts = emptyList(), creators = emptyMap(), creatorLabels = emptyMap())
             .analytics(DateSpan(today, today))
     }
-    Dashboard(profile, loaded?.report ?: empty, loaded?.previous, onDrill, onBudgets,
-        masked = masked, onUnmask = unmask, refreshing = loaded == null && !masked) {
+    Dashboard(priced, loaded?.report ?: empty, loaded?.previous, onDrill, onBudgets,
+        masked = masked, onUnmask = unmask, separate = separate, refreshing = loaded == null && !masked) {
         Column {
             PeriodHeader(profile, span, grain, previous, query.offset, unit, setUnit,
                 pick = { change(query.select(it)) },
@@ -98,6 +100,7 @@ internal fun Reports(
                 },
                 setGrain = { chosen = it },
                 setCompare = { enabled, other -> compare = enabled; custom = other })
+            if (!masked && choose != null) TotalsPicker(profile, unit, separate, choose)
             if (!masked) FilterControls(profile, active, { next ->
                 val dated = query.copy(filter = active)
                 change(if (next.withoutDates() == next) query.copy(filter = span.applyTo(next)) else dated.edited(next))

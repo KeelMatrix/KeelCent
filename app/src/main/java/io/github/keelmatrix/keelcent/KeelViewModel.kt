@@ -11,6 +11,8 @@ import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.keelmatrix.keelcent.data.*
+import io.github.keelmatrix.keelcent.rates.RateRepository
+import io.github.keelmatrix.keelcent.rates.RateWorker
 import io.github.keelmatrix.keelcent.storage.KeelDatabase
 import io.github.keelmatrix.keelcent.storage.LedgerStore
 import io.github.keelmatrix.keelcent.storage.LedgerEvent
@@ -60,6 +62,7 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     private var observation: Job? = null
     @Volatile private var sessionUid: String? = null
     private var occurrenceJob: Job? = null
+    private var pricingJob: Job? = null
     @Volatile private var fileToken: Any? = null
     internal var files by mutableStateOf<DataFiles?>(null)
         private set
@@ -157,6 +160,7 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
         if (!force && observation != null && sessionUid == uid) return
         closeFiles()
         observation?.cancel()
+        pricingJob?.cancel()
         occurrenceJob?.cancel()
         sessionUid = uid
         sessionKey++
@@ -191,6 +195,7 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
                 profiles = it
                 loading = false
                 reconcileSchedules()
+                reconcileRates()
             }
         }
     }
@@ -202,6 +207,29 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshDate() {
         today = LocalDate.now()
         reconcileSchedules()
+        reconcileRates()
+    }
+
+    internal fun reconcileRates() {
+        if (loading || failed || pricingJob?.isActive == true) return
+        val app = getApplication<Application>()
+        val stores = listOfNotNull(repository, shared)
+        pricingJob = viewModelScope.launch {
+            try {
+                if (stores.none { it.hasRateRequests() }) return@launch
+                RateWorker.pending(app)
+                val rates = RateRepository.get(app)
+                for (store in stores) {
+                    store.completeRates({ !busy && !failed }) { day ->
+                        rates.snapshot(day, automatic = RateRepository.enabled(app))
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                RateWorker.pending(app)
+            }
+        }
     }
 
     private fun reconcileSchedules() {
@@ -283,6 +311,23 @@ class KeelViewModel(application: Application) : AndroidViewModel(application) {
     fun category(category: Category) = change(Change.Group(category))
     fun favorite(category: Category) = change(Change.Favorite(category))
     fun setBudget(category: Category, amount: Long, unit: MoneyUnit) = change(Change.Budget(category, amount, unit))
-    fun save(entry: Entry, done: () -> Unit) = change(Change.Save(entry), done = done)
+    private val personal get() = getApplication<Application>().personalPreferences(sessionUid)
+    internal fun totalsPreference(): String? = personal.getString("totals-${active.id}", null)
+    internal fun rememberTotals(value: String) {
+        val key = "totals-${active.id}"
+        personal.edit { putString(key, value) }
+    }
+
+    private fun accountKey(unit: MoneyUnit) = "wallet-${active.id}-${unit.name}"
+    internal fun preferredAccount(unit: MoneyUnit) = personal.getString(accountKey(unit), null)
+
+    fun save(entry: Entry, done: () -> Unit) {
+        val wallet = active.accounts.first { it.id == entry.accountId }
+        val key = accountKey(wallet.unit)
+        change(Change.Save(entry)) {
+            personal.edit { putString(key, wallet.id) }
+            done()
+        }
+    }
     fun trash(entry: Entry, deleted: Boolean) = change(Change.Trash(entry, deleted))
 }

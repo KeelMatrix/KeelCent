@@ -91,11 +91,14 @@ private fun CategoryRow(model: KeelViewModel, category: Category, edit: () -> Un
 }
 
 @Composable
-private fun CategoryEditor(model: KeelViewModel, original: Category?, close: () -> Unit) {
+internal fun CategoryEditor(
+    model: KeelViewModel, original: Category?, fixedKind: Kind? = null,
+    onCreated: ((Category) -> Unit)? = null, close: () -> Unit
+) {
     val profile = model.active
     val initial = original?.label().orEmpty()
     var name by rememberSaveable { mutableStateOf(initial) }
-    var kind by rememberSaveable { mutableStateOf(original?.kind ?: Kind.EXPENSE) }
+    var kind by rememberSaveable { mutableStateOf(original?.kind ?: fixedKind ?: Kind.EXPENSE) }
     var parent by rememberSaveable { mutableStateOf(original?.parentId.orEmpty()) }
     var icon by rememberSaveable { mutableStateOf(original?.icon ?: Symbol.SHOPPING) }
     var tint by rememberSaveable { mutableStateOf(original?.tint ?: Symbol.HOME) }
@@ -130,7 +133,7 @@ private fun CategoryEditor(model: KeelViewModel, original: Category?, close: () 
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 ManagementName(name, R.string.title_name, duplicate) { name = it }
                 if (original == null) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (fixedKind == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (option in listOf(Kind.EXPENSE, Kind.INCOME)) {
                             FilterChip(
                                 selected = kind == option,
@@ -176,8 +179,12 @@ private fun CategoryEditor(model: KeelViewModel, original: Category?, close: () 
         },
         confirmButton = {
             TextButton(enabled = name.isNotBlank() && !duplicate && !model.busy, onClick = {
-                model.category(draft)
-                close()
+                model.change(Change.Group(draft), profile) {
+                    if (onCreated != null) model.active.activeCategories.singleOrNull {
+                        it.kind == kind && it.parentId == parentId && it.name == draft.name
+                    }?.let(onCreated)
+                    close()
+                }
             }) { Text(stringResource(R.string.save)) }
         },
         dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } }

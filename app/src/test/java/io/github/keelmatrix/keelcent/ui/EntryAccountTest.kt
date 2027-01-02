@@ -32,6 +32,17 @@ class EntryAccountTest {
             .defaultEntryAccountId())
     }
 
+    @Test fun personalMatchingSourceIgnoresOtherMembersAndArchives() {
+        val shared = profile.copy(entries = listOf(payment(cash, 2), payment(card, 1)),
+            recordedHere = setOf("payment-1"))
+        assertEquals(card.id, shared.defaultEntryAccountId(KZT))
+        assertEquals(cash.id, shared.defaultEntryAccountId(KZT, cash.id))
+        assertEquals(dollar.id, shared.defaultEntryAccountId(USD, cash.id))
+        assertEquals(null, shared.defaultEntryAccountId(MoneyUnit.EUR, fallback = false))
+        assertEquals(card.id, shared.copy(accounts = listOf(card, cash.copy(archived = true)))
+            .defaultEntryAccountId(KZT, cash.id))
+    }
+
     @Test fun noMatchingCurrencyFallsBackToRecentActiveAccount() {
         val other = profile.copy(unit = MoneyUnit.EUR, entries = listOf(payment(cash, 1)))
         assertEquals(cash.id, other.defaultEntryAccountId())

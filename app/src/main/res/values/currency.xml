@@ -28,4 +28,16 @@
     <string name="fx_transaction_unit">Transaction currency</string>
     <string name="fx_pending_unit">%1$s pending</string>
     <string name="fx_original">Original currency</string>
+    <string name="fx_precision">%1$s supports up to %2$d decimal places. Edit the amount to continue.</string>
+    <string name="fx_no_account">No account in %1$s</string>
+    <string name="fx_keep_account">Use %1$s (%2$s) with conversion or choose another account in the form.</string>
+    <string name="fx_use_account">Use this account</string>
+    <string name="fx_category_permission">Ask the profile owner for permission to create categories.</string>
+    <string name="fx_independent">Change currency without switching accounts</string>
+    <string name="fx_separate">By currency</string>
+    <string name="fx_unpriced">Awaiting rates</string>
+    <string name="fx_automatic">Automatic estimate · %1$s</string>
+    <string name="fx_today">Balance at current rates</string>
+    <string name="fx_historical_hint">Missing rates will be checked automatically. Original amounts are always saved.</string>
+    <string name="fx_optional">You can save the original amount without a rate.</string>
 </resources>

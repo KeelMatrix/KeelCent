@@ -41,9 +41,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.keelmatrix.keelcent.KeelViewModel
+import io.github.keelmatrix.keelcent.cloud.Right
 import io.github.keelmatrix.keelcent.R
 import io.github.keelmatrix.keelcent.data.*
 import io.github.keelmatrix.keelcent.rates.RateRepository
+import io.github.keelmatrix.keelcent.rates.missingTargets
+import io.github.keelmatrix.keelcent.rates.priced
 import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
 import java.time.LocalDate
@@ -51,7 +55,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private enum class EntryPicker { CATEGORY, SOURCE, DESTINATION, DATE, MEMBER, NOTE, UNIT, CONVERSION, REVIEW }
+private enum class EntryPicker { CATEGORY, SOURCE, DESTINATION, DATE, MEMBER, NOTE, UNIT, CONVERSION, REVIEW, NEW_CATEGORY, NEW_ACCOUNT, NO_ACCOUNT, FOREIGN_UNIT }
 
 // Keep a trailing separator and decimal zeroes in the draft until Save.
 internal fun appendAmountKey(current: String, key: Char, unit: MoneyUnit): String = when {
@@ -66,12 +70,23 @@ internal fun appendAmountKey(current: String, key: Char, unit: MoneyUnit): Strin
 internal fun entryMinorUnits(input: String, unit: MoneyUnit): Long =
     unit.parse(input.removeSuffix(".")) ?: 0L
 
-internal fun Profile.defaultEntryAccountId(): String? {
-    val candidates = activeAccounts.filter { it.unit == unit }.ifEmpty { activeAccounts }
+internal fun Profile.defaultEntryAccountId(
+    currency: MoneyUnit = unit, preferred: String? = null, fallback: Boolean = true
+): String? {
+    val candidates = activeAccounts.filter { it.unit == currency }.ifEmpty {
+        if (fallback) activeAccounts else emptyList()
+    }
+    if (preferred != null && candidates.any { it.id == preferred }) return preferred
     if (candidates.size <= 1) return candidates.firstOrNull()?.id
     val ids = candidates.mapTo(hashSetOf()) { it.id }
     // Entries are newest first. Room insertion order can differ between the owner and participants.
-    return entries.firstOrNull { it.accountId in ids }?.accountId ?: ids.minOrNull()
+    return entries.firstOrNull {
+        it.accountId in ids && when {
+            recordedHere != null -> it.id in recordedHere
+            viewerKey.startsWith("user:") -> creatorId(it) == viewerKey.removePrefix("user:")
+            else -> true
+        }
+    }?.accountId ?: ids.minOrNull()
 }
 
 @Composable
@@ -83,6 +98,7 @@ fun AddTransaction(
     initial: Entry? = null,
     duplicate: Boolean = false,
     template: Boolean = false,
+    model: KeelViewModel? = null,
     onSave: (Entry) -> Unit,
 ) {
     val editing = initial?.takeUnless { duplicate }
@@ -105,13 +121,28 @@ fun AddTransaction(
     }
     val zone = rememberSaveable { editing?.zone ?: ZoneId.systemDefault().id }
     var member by rememberSaveable { mutableStateOf(initial?.memberId ?: members.firstOrNull { it.id == profile.payerId }?.id ?: members.firstOrNull()?.id) }
-    var from by rememberSaveable { mutableStateOf(initial?.accountId ?: profile.defaultEntryAccountId()) }
+    var from by rememberSaveable { mutableStateOf(initial?.accountId ?: profile.defaultEntryAccountId(preferred = model?.preferredAccount(profile.unit))) }
     var to by rememberSaveable {
         mutableStateOf(initial?.toAccountId ?: accounts.firstOrNull { it.id != from }?.id)
     }
     var picker by rememberSaveable { mutableStateOf<EntryPicker?>(null) }
     val dismiss = { picker = null }
+    fun switchUnit(next: MoneyUnit) {
+        if (unit == next) return
+        unit = next
+        conversions = conversions.reset()
+        // Preserve every typed digit. Extra trailing zeroes are safe to remove.
+        if ('.' in raw && raw.substringAfter('.').length > unit.scale) {
+            raw = raw.trimEnd('0').removeSuffix(".")
+        }
+        if (unit.scale == 0) raw = raw.removeSuffix(".")
+    }
+    fun useAccount(id: String) {
+        if (id == to) to = from?.takeUnless { it == id } ?: accounts.firstOrNull { it.id != id }?.id
+        from = id
+    }
     val amount = entryMinorUnits(raw, unit)
+    val invalidScale = raw.isNotBlank() && unit.parse(raw.removeSuffix(".")) == null
     val transfer = kind == Kind.TRANSFER
     val source = profile.accounts.find { it.id == from }
     val destination = profile.accounts.find { it.id == to }
@@ -156,13 +187,14 @@ fun AddTransaction(
     val valid = sourceValid && targetValid && payerValid && categoryValid && !stale
     fun submit(draft: ConversionDraft) {
         if (amount > 0L && valid && category != null) {
-            onSave(Entry(
+            val entry = Entry(
                 id = if (template) "" else editing?.id.orEmpty(), kind = kind, amount = amount, category = category,
                 accountId = source.id, toAccountId = if (transfer) destination?.id else null,
                 memberId = person.id, date = date, note = LocalName(note.trim()),
                 time = time, zone = zone, revision = if (template) 0L else editRevision ?: 0L,
                 unit = unit, quotes = draft.quotes(amount, unit),
-            ))
+            )
+            onSave(if (template || transfer) entry else entry.priced(entry.missingTargets(profile), lookup?.rates))
         }
     }
     val missing = stringResource(R.string.tx_choose)
@@ -215,7 +247,7 @@ fun AddTransaction(
                 }
                 EntryAmount(raw, unit, compact || targets.isNotEmpty()) { picker = EntryPicker.UNIT }
                 if (targets.isNotEmpty()) {
-                    ConversionButton(amount, unit, targets.keys, conversions, lookup) { picker = EntryPicker.CONVERSION }
+                    ConversionButton(amount, unit, targets.keys, conversions, lookup, !transfer && !template) { picker = EntryPicker.CONVERSION }
                 }
                 if (transfer) {
                     Row(
@@ -233,11 +265,15 @@ fun AddTransaction(
                     }
                 } else if (category != null && categoryValid) {
                     CategoryShortcuts(starred, recent, options.ifEmpty { listOf(category) }, category,
+                        onCreate = if (model != null && Right.CATEGORIES in profile.rights)
+                            ({ picker = EntryPicker.NEW_CATEGORY }) else null,
                         onSelect = { chosen = it.id }, onShowAll = { picker = EntryPicker.CATEGORY })
-                } else if (options.isNotEmpty()) {
+                } else {
                     Field(Modifier.fillMaxWidth(), Icons.Rounded.GridView,
                         stringResource(R.string.add_category), missing) { picker = EntryPicker.CATEGORY }
                 }
+                if (invalidScale) Text(stringResource(R.string.fx_precision, unit.name, unit.scale),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 if (!valid || !template && !availableTransfer) {
                     val hint = when {
                         stale -> R.string.fx_stale
@@ -276,7 +312,7 @@ fun AddTransaction(
                     raw = it
                 },
                 onSave = {
-                    if (targets.keys.any { it !in conversions.inputs }) picker = EntryPicker.REVIEW
+                    if (transfer && targets.keys.any { it !in conversions.inputs }) picker = EntryPicker.REVIEW
                     else submit(conversions)
                 })
         }
@@ -296,25 +332,66 @@ fun AddTransaction(
     }
 
     when (picker) {
-        EntryPicker.UNIT -> CurrencySheet(unit, dismiss) {
-            if (it != unit) {
-                unit = it
-                // Do not round an incompatible draft when the selected currency has fewer decimals.
-                if (unit.parse(raw.removeSuffix(".")) == null) raw = ""
-                if (unit.scale == 0) raw = raw.removeSuffix(".")
-                conversions = conversions.reset()
+        EntryPicker.UNIT, EntryPicker.FOREIGN_UNIT -> {
+            val independent = picker == EntryPicker.FOREIGN_UNIT || transfer
+            CurrencySheet(unit, dismiss) { next ->
+                switchUnit(next)
+                if (!independent && source?.unit != next) {
+                    val match = profile.defaultEntryAccountId(next, model?.preferredAccount(next), fallback = false)
+                    if (match != null) useAccount(match)
+                    else picker = EntryPicker.NO_ACCOUNT
+                }
             }
         }
+        EntryPicker.NO_ACCOUNT -> AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(stringResource(R.string.fx_no_account, unit.name)) },
+            text = { Text(stringResource(R.string.fx_keep_account, source?.name?.localized().orEmpty(),
+                source?.unit?.name.orEmpty())) },
+            confirmButton = {
+                TextButton(onClick = dismiss) { Text(stringResource(R.string.fx_use_account)) }
+            },
+            dismissButton = {
+                if (model != null && Right.ACCOUNTS in profile.rights)
+                    TextButton(onClick = { picker = EntryPicker.NEW_ACCOUNT }) { Text(stringResource(R.string.new_account)) }
+            }
+        )
+        EntryPicker.NEW_ACCOUNT -> if (model != null && Right.ACCOUNTS in profile.rights) {
+            var currency by rememberSaveable { mutableStateOf(unit) }
+            RecordEditor(
+                title = R.string.new_account, label = R.string.mg_account_name, initialName = "",
+                duplicate = { name -> profile.accounts.any { it.name.matchesInput(name) } },
+                unit = currency, chooseUnit = { currency = it }, busy = model.busy, close = dismiss,
+                save = { name, opening ->
+                    model.change(Change.Wallet(null, name, opening, currency), profile) {
+                        model.active.activeAccounts.singleOrNull {
+                            it.name.en == name && it.unit == currency
+                        }?.let {
+                            useAccount(it.id)
+                            switchUnit(it.unit)
+                        }
+                    }
+                }
+            )
+        }
+        EntryPicker.NEW_CATEGORY -> if (model != null && Right.CATEGORIES in profile.rights)
+            CategoryEditor(model, null, fixedKind = kind, onCreated = { chosen = it.id }, close = dismiss)
         EntryPicker.CONVERSION, EntryPicker.REVIEW -> {
             val saving = picker == EntryPicker.REVIEW
-            ConversionDialog(amount, unit, targets, conversions, saving, dismiss, lookup, template) { next ->
+            ConversionDialog(amount, unit, targets, conversions, saving, dismiss, lookup, template, !transfer) { next ->
                 conversions = next
                 dismiss()
                 if (saving) submit(next)
             }
         }
         EntryPicker.CATEGORY -> ChoiceSheet(stringResource(R.string.add_categories),
-            options, category, { it.transactionLabel(profile) }, dismiss, { chosen = it.id }) { CategoryBadge(it) }
+            options, category, { it.transactionLabel(profile) }, dismiss, { chosen = it.id }, actions = {
+                if (model != null && Right.CATEGORIES in profile.rights) {
+                    ManagementAction(R.string.mg_new_category, Icons.Rounded.Add, !model.busy) {
+                        picker = EntryPicker.NEW_CATEGORY
+                    }
+                } else ManagementHint(stringResource(R.string.fx_category_permission))
+            }) { CategoryBadge(it) }
         EntryPicker.SOURCE, EntryPicker.DESTINATION -> {
             val selectingFrom = picker == EntryPicker.SOURCE
             val accountTitle = when {
@@ -341,8 +418,19 @@ fun AddTransaction(
                         selectingFrom -> from = account.id
                         else -> to = account.id
                     }
-                    if (from != previousFrom || to != previousTo) conversions = conversions.reset()
-                }, detail = { accountSummary(profile, it) })
+                    if (transfer && (from != previousFrom || to != previousTo)) conversions = conversions.reset()
+                    if (!transfer) switchUnit(account.unit)
+                }, detail = { accountSummary(profile, it) }, actions = {
+                    if (!transfer) {
+                        if (model != null && Right.ACCOUNTS in profile.rights)
+                            ManagementAction(R.string.new_account, Icons.Rounded.Add, !model.busy) {
+                                picker = EntryPicker.NEW_ACCOUNT
+                            }
+                        ManagementAction(R.string.fx_independent, Icons.Rounded.CurrencyExchange, true) {
+                            picker = EntryPicker.FOREIGN_UNIT
+                        }
+                    }
+                })
         }
         EntryPicker.MEMBER -> ChoiceSheet(memberTitle, members,
             person, { it.name.localized() }, dismiss, { member = it.id }) {
@@ -428,6 +516,7 @@ private fun CategoryShortcuts(
     selected: Category,
     onSelect: (Category) -> Unit,
     onShowAll: () -> Unit,
+    onCreate: (() -> Unit)?,
 ) {
     var showRecent by rememberSaveable(options.first()) { mutableStateOf(favorites.isEmpty()) }
     val colors = MaterialTheme.colorScheme
@@ -458,6 +547,9 @@ private fun CategoryShortcuts(
             }
         }
         Spacer(Modifier.weight(1f))
+        if (onCreate != null) IconButton(onClick = onCreate) {
+            Icon(Icons.Rounded.Add, stringResource(R.string.mg_new_category), tint = colors.primary)
+        }
         IconButton(onClick = onShowAll) {
             Icon(Icons.Rounded.GridView, stringResource(R.string.add_categories), tint = colors.primary)
         }
@@ -578,12 +670,14 @@ private fun <T : Any> ChoiceSheet(
     dismiss: () -> Unit,
     onSelect: (T) -> Unit,
     detail: (@Composable (T) -> String)? = null,
+    actions: @Composable () -> Unit = {},
     leading: (@Composable (T) -> Unit)? = null,
 ) {
     ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Text(title, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        actions()
         LazyColumn(Modifier.selectableGroup(), contentPadding = PaddingValues(bottom = 16.dp)) {
             items(choices) { item ->
                 Row(Modifier.fillMaxWidth().selectable(item == selected, role = Role.RadioButton) {

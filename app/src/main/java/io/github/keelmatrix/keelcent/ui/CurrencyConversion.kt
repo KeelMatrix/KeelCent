@@ -17,6 +17,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.keelmatrix.keelcent.R
+import io.github.keelmatrix.keelcent.rates.RateRepository
+import androidx.compose.ui.platform.LocalContext
 import io.github.keelmatrix.keelcent.data.*
 import java.io.Serializable
 import java.time.LocalDate
@@ -93,14 +95,14 @@ internal data class ConversionDraft(
 @Composable
 internal fun ConversionButton(
     amount: Long, unit: MoneyUnit, targets: Set<MoneyUnit>, draft: ConversionDraft,
-    lookup: RateLookup?, onClick: () -> Unit
+    lookup: RateLookup?, automatic: Boolean, onClick: () -> Unit
 ) {
     val locale = appLocale()
     val missing = targets.filterNot { it in draft.inputs }
     val label = when {
         amount <= 0 -> stringResource(R.string.fx_enter_amount)
         missing.isNotEmpty() && lookup?.rates == null ->
-            stringResource(R.string.fx_needed, missing.joinToString { it.name })
+            stringResource(if (automatic) R.string.fx_automatic else R.string.fx_needed, missing.joinToString { it.name })
         missing.isNotEmpty() -> missing.joinToString("   ") { target ->
             val suggestion = lookup?.rates?.quote(amount, unit, target)
             if (suggestion != null) "≈ " + formatMoney(suggestion.amount, target, locale)
@@ -131,7 +133,7 @@ internal fun ConversionButton(
 @Composable
 internal fun ConversionDialog(
     amount: Long, unit: MoneyUnit, targets: Map<MoneyUnit, List<Int>>, initial: ConversionDraft,
-    saving: Boolean, dismiss: () -> Unit, lookup: RateLookup?, template: Boolean, accept: (ConversionDraft) -> Unit
+    saving: Boolean, dismiss: () -> Unit, lookup: RateLookup?, template: Boolean, automatic: Boolean, accept: (ConversionDraft) -> Unit
 ) {
     var draft by rememberSaveable { mutableStateOf(initial) }
     val unresolved = targets.keys.any { draft.inputs[it]?.text.isNullOrBlank() }
@@ -156,7 +158,11 @@ internal fun ConversionDialog(
                         }
                     }
                 }
-                if (unresolved) Text(stringResource(R.string.fx_incomplete),
+                if (unresolved) Text(stringResource(when {
+                    !automatic -> R.string.fx_incomplete
+                    RateRepository.enabled(LocalContext.current) -> R.string.fx_historical_hint
+                    else -> R.string.fx_optional
+                }),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
             }
         },
